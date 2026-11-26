@@ -1,6 +1,7 @@
 """Serial, journaled submissions through the user's dedicated logged-in browser."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -10,7 +11,7 @@ from codeforces_browser import evaluate
 DATA=Path('backend/data/bench/codeforces700_20261116')
 ALTERNATE='--alternate' in sys.argv
 ROOT=DATA/('alternate_languages_v1' if ALTERNATE else 'official_codeforces_v1')
-HANDLE='research_test_acc'
+HANDLE=os.environ.get('CODEFORCES_RESEARCH_HANDLE','research_test_acc')
 DAILY_LIMIT_MESSAGE='You can submit no more than 250 times per day'
 
 
@@ -29,7 +30,7 @@ def code_from(text):
 
 def snapshot():
     return json.loads(evaluate('''JSON.stringify({url:location.href,title:document.title,
-      handle:Array.from(document.querySelectorAll('a')).filter(a=>a.href.includes('/profile/')).map(a=>a.textContent.trim())[0]||null,
+      handle:document.querySelector('.lang-chooser a[href*="/profile/"]')?.textContent.trim()||null,
       text:(document.body?.innerText||'').slice(0,6000),
       rows:Array.from(document.querySelectorAll('tr[data-submission-id]')).map(r=>({submission_id:r.getAttribute('data-submission-id'),text:r.innerText}))})'''))
 
@@ -48,8 +49,8 @@ def wait_verified():
 def status_receipt(ident,existing):
     result=evaluate('''(async()=>{const response=await fetch('/problemset/status?my=on',{credentials:'same-origin'});
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-      return {authenticated:!!doc.querySelector('a[href="/profile/research_test_acc"]'),
-      rows:Array.from(doc.querySelectorAll('tr[data-submission-id]')).map(r=>({submission_id:r.getAttribute('data-submission-id'),text:r.innerText}))};})()''')
+      return {authenticated:Array.from(doc.querySelectorAll('.lang-chooser a')).some(a=>a.getAttribute('href')===PROFILE),
+      rows:Array.from(doc.querySelectorAll('tr[data-submission-id]')).map(r=>({submission_id:r.getAttribute('data-submission-id'),text:r.innerText}))};})()'''.replace('PROFILE',json.dumps('/profile/'+HANDLE)))
     if not result['authenticated']:raise RuntimeError('Cannot reconcile authenticated submission status; no retry')
     old={r.get('submission_id') for r in existing.values()}
     return next((r for r in result['rows'] if ident.replace('/','')+' - ' in r['text']
@@ -79,7 +80,10 @@ def main():
             row=json.loads(line)
             if ALTERNATE and row['split']!=split:continue
             jobs.append((split,problems[row['id']],row))
-    state={'status':'preparing','started':time.time(),'processed':0}
+    started=time.time()
+    run_deadline=min(started+86400,float(os.environ.get('CODEFORCES_RESEARCH_DEADLINE',started+86400)))
+    if snapshot()['handle']!=HANDLE:raise RuntimeError('Dedicated browser is signed in as a different account')
+    state={'status':'preparing','started':started,'deadline':run_deadline,'processed':0,'handle':HANDLE}
     atomic('state.json',state)
     journal=ROOT/'submission_journal.jsonl'
     existing={}
@@ -97,7 +101,7 @@ def main():
                 compiler_id=row.get('program_type_id','54')
                 if ident in existing:
                     state['processed']+=1;continue
-                if time.time()-state['started']>86400:raise TimeoutError('24h overall cap')
+                if time.time()>=run_deadline:raise TimeoutError('Submission run deadline reached')
                 code=code_from(row['raw']['message']['content'])
                 record={'id':ident,'split':split,'handle':HANDLE,'label':None}
                 if compiler_id == '54' and ident.startswith('1212/'):
@@ -155,6 +159,7 @@ def main():
                     prepared=evaluate(fill)
                     assert prepared['length']==len(code) and prepared['language']==compiler_id
                     if not wait_verified():raise RuntimeError('ANTI_BOT_VERIFICATION_REQUIRED: verification did not finish within 5min; no click issued')
+                    if time.time()>=run_deadline:raise TimeoutError('Submission run deadline reached before click')
                     record['code_sha256']=hashlib.sha256(code.encode()).hexdigest()
                     record['language']=row.get('language','GNU G++17 7.3.0')
                     atomic('attempt_in_flight.json',record)
@@ -172,11 +177,6 @@ def main():
                         receipt=status_receipt(ident,existing)
                         if receipt:
                             page['rows']=[receipt]
-                        elif wait_verified():
-                            # One post-verification click only after confirming no receipt.
-                            evaluate('document.querySelector("textarea[name=source]").form.querySelector("input[type=submit]").click(); "clicked after completed verification"')
-                            last_submit=time.time();time.sleep(20)
-                            page=snapshot()
                     if (not page['rows'] and page['handle']==HANDLE
                             and page['url'].split('?',1)[0]=='https://codeforces.com/problemset/status'):
                         receipt=status_receipt(ident,existing)

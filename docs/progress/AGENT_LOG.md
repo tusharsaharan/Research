@@ -360,3 +360,7 @@
 - BLOCKED at 1197/E: no receipt in prior account history. Browser is on a different account after quota stop. Main queue remains 431/700; resume with the prior account after quota clears.
 - Evidence: official_codeforces_v1/{api_verdict_sync,skip_review_after_sync,pending_receipt_check,skip_contest_route_probe,first_source_provenance_check}.json.
 - 2026-11-21 COMPLETE: supervisor README and four evidence screenshots saved in docs/research/codeforces-progress; local evidence links verified. Official checkpoint remains 431/700.
+
+- 2026-11-27 RUNNING: user reported two-day Codeforces approval for research_testing_acc_2; old and new account histories contained no 1197/E receipt before resume.
+- VERIFIED: official queue advanced to 432/700; 1197/E submission 399949096 returned Compilation error. Prior 431 records kept.
+- Evidence: backend/data/bench/codeforces700_20261116/official_codeforces_v1/{state.json,submission_journal.jsonl}; worker PID 2284, 24h cap, serial.
