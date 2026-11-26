@@ -364,3 +364,4 @@
 - 2026-11-27 RUNNING: user reported two-day Codeforces approval for research_testing_acc_2; old and new account histories contained no 1197/E receipt before resume.
 - VERIFIED: official queue advanced to 432/700; 1197/E submission 399949096 returned Compilation error. Prior 431 records kept.
 - Evidence: backend/data/bench/codeforces700_20261116/official_codeforces_v1/{state.json,submission_journal.jsonl}; worker PID 2284, 24h cap, serial.
+- 2026-11-27 WAITING: stopped the prior worker at 466/700 and restarted with a final-verdict gate. Codeforces reports 26 pending; no new submission while the queue drains.

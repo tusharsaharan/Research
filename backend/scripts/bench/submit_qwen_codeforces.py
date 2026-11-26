@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import time
 import sys
+from urllib.parse import urlencode
 from codeforces_browser import evaluate
 
 DATA=Path('backend/data/bench/codeforces700_20261116')
@@ -13,6 +14,12 @@ ALTERNATE='--alternate' in sys.argv
 ROOT=DATA/('alternate_languages_v1' if ALTERNATE else 'official_codeforces_v1')
 HANDLE=os.environ.get('CODEFORCES_RESEARCH_HANDLE','research_test_acc')
 DAILY_LIMIT_MESSAGE='You can submit no more than 250 times per day'
+FINAL_VERDICTS={
+    'OK','FAILED','COMPILATION_ERROR','RUNTIME_ERROR','WRONG_ANSWER',
+    'PRESENTATION_ERROR','TIME_LIMIT_EXCEEDED','MEMORY_LIMIT_EXCEEDED',
+    'IDLENESS_LIMIT_EXCEEDED','SECURITY_VIOLATED','CRASHED',
+    'INPUT_PREPARATION_CRASHED','CHALLENGED','SKIPPED','REJECTED',
+}
 
 
 def atomic(name,obj):
@@ -33,6 +40,31 @@ def snapshot():
       handle:document.querySelector('.lang-chooser a[href*="/profile/"]')?.textContent.trim()||null,
       text:(document.body?.innerText||'').slice(0,6000),
       rows:Array.from(document.querySelectorAll('tr[data-submission-id]')).map(r=>({submission_id:r.getAttribute('data-submission-id'),text:r.innerText}))})'''))
+
+
+def wait_for_judge(state, existing, deadline):
+    path='/api/user.status?'+urlencode({'handle':HANDLE,'from':1,'count':350})
+    latest=max((int(r['submission_id']) for r in existing.values()
+                if r.get('submission_id') and r['handle']==HANDLE),default=None)
+    while time.time()<deadline:
+        payload=evaluate('''(async()=>{
+          if(location.origin!=='https://codeforces.com')throw Error('Expected Codeforces tab');
+          const response=await fetch(PATH,{signal:AbortSignal.timeout(20000)});
+          if(!response.ok)throw Error('Codeforces API HTTP '+response.status);
+          return response.json();})()'''.replace('PATH',json.dumps(path)))
+        if payload['status']!='OK':
+            raise RuntimeError('Cannot verify the current Codeforces judging queue')
+        rows=payload['result']
+        if latest is not None and not any(row['id']==latest for row in rows):
+            raise RuntimeError('Latest saved submission is missing from Codeforces history')
+        pending=[row['id'] for row in rows if row.get('verdict') not in FINAL_VERDICTS]
+        if not pending:
+            state.pop('pending_judging',None)
+            return
+        state.update(status='waiting_for_verdicts',pending_judging=pending,updated=time.time())
+        atomic('state.json',state)
+        time.sleep(min(60,max(0,deadline-time.time())))
+    raise TimeoutError('Submission run deadline reached while waiting for verdicts')
 
 
 def wait_verified():
@@ -116,6 +148,7 @@ def main():
                 else:
                     # This explicit cooldown caps submission traffic, never retries errors.
                     time.sleep(max(0,60-(time.time()-last_submit)))
+                    wait_for_judge(state,existing,run_deadline)
                     current=snapshot()
                     if '/problemset/submit/'+ident not in current['url']:
                         evaluate('location.href='+json.dumps('https://codeforces.com/problemset/submit/'+ident)+'; "navigating"')
@@ -206,6 +239,7 @@ def main():
                 print(json.dumps({'processed':state['processed'],'id':ident,
                                   'submission_id':record.get('submission_id'),
                                   'label':record.get('label'),'status':record['status']}),flush=True)
+        wait_for_judge(state,existing,run_deadline)
         state.update(status='submissions_complete',updated=time.time());atomic('state.json',state)
     except Exception as exc:
         state.update(status='stopped',error=repr(exc),updated=time.time());atomic('state.json',state);raise
