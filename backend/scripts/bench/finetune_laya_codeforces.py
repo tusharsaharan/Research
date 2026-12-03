@@ -1,0 +1,178 @@
+"""Fine-tune published Laya's choice head and compare on the frozen contest holdout."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import random
+
+from eval_laya_codeforces import (
+    ALPHA, DELTA, GRID, MODEL, OUT, QUESTIONS, WEIGHTS_SHA, digest, dump, metrics, records, routing,
+)
+
+RUN = OUT.with_name('laya_finetuned_v1')
+SEED = 42
+EPOCHS = 4
+BATCH = 8
+LR = 3e-5
+PARAMETER_PREFIXES = ('head.', 'scorer.', 'type_emb.')
+
+
+def prepare():
+    audit = json.loads((OUT / 'audit.json').read_text(encoding='utf-8'))
+    mapping = json.loads((OUT / 'mapping.json').read_text(encoding='utf-8'))
+    inputs = json.loads((OUT / 'inputs.json').read_text(encoding='utf-8'))
+    labels = {r['receipt']['id']: r['label'] for r in mapping if r['label'] is not None}
+    contests = sorted(audit['calibration_contests'])
+    random.Random(SEED).shuffle(contests)
+    training = set(contests[:30])
+    calibration = set(contests[30:])
+    holdout = set(audit['test_contests'])
+    assert not (training & calibration or training & holdout or calibration & holdout)
+    splits = {}
+    for row in inputs:
+        contest = row['id'].split('/')[0]
+        splits[row['id']] = 'train' if contest in training else 'calibration' if contest in calibration else 'test'
+        assert contest in training | calibration | holdout and set(row) == {'id', 'state'}
+    assert len(splits) == len(labels) == 331 and splits.keys() == labels.keys()
+    training_rows = [{**r, 'label': labels[r['id']]} for r in inputs if splits[r['id']] == 'train']
+    inference_rows = [r for r in inputs if splits[r['id']] != 'train']
+    dump(RUN / 'train.json', training_rows)
+    dump(RUN / 'inference_inputs.json', inference_rows)
+    dump(RUN / 'split.json', {'roles': splits, 'input_sha256': digest(OUT / 'inputs.json'),
+         'counts': {role: Counter(str(labels[id_]) for id_, p in splits.items() if p == role)
+                    for role in ('train', 'calibration', 'test')}})
+    print(Counter(splits.values()), flush=True)
+
+
+def train():
+    import importlib.metadata
+
+    import laya
+    from laya.common import collate_items
+    from safetensors.torch import save_file
+    import torch
+
+    torch.manual_seed(SEED)
+    torch.set_num_threads(4)
+    assert torch.cuda.is_available() and digest(MODEL / 'model.safetensors') == WEIGHTS_SHA
+    agent = laya.load(str(MODEL.resolve()), device='cuda')
+    model = agent.model
+    model.train()
+    model.encoder.eval()
+    active = {}
+    for name, param in model.named_parameters():
+        trainable = name.startswith(PARAMETER_PREFIXES)
+        param.requires_grad_(trainable)
+        if trainable:
+            active[name] = param
+    assert active
+    train_path = RUN / 'train.json'
+    infer_path = RUN / 'inference_inputs.json'
+    train_rows = json.loads(train_path.read_text(encoding='utf-8'))
+    inference_rows = json.loads(infer_path.read_text(encoding='utf-8'))
+    assert all(set(r) == {'id', 'state', 'label'} and r['label'] in (0, 1) for r in train_rows)
+    assert all(set(r) == {'id', 'state'} for r in inference_rows)
+    assert not ({r['id'] for r in train_rows} & {r['id'] for r in inference_rows})
+    qid, question = next(iter(QUESTIONS.items()))
+    internal = {qid: agent._to_internal(question)}
+    items = [agent._encode_state(r['state'], [qid], internal) for r in train_rows]
+    temp = agent.temperature_by_options['choice:2']
+    optimizer = torch.optim.AdamW(active.values(), lr=LR, weight_decay=.01)
+    config = {'seed': SEED, 'epochs': EPOCHS, 'batch_size': BATCH, 'learning_rate': LR,
+              'choice_temperature': temp, 'trainable_parameters': sum(p.numel() for p in active.values()),
+              'model_files': {str(p.relative_to(MODEL)): digest(p) for p in MODEL.rglob('*') if p.is_file()
+                              and not any(s.endswith(('.part', '.archive')) for s in p.parts)},
+              'script_sha256': digest(Path(__file__)), 'train_sha256': digest(train_path),
+              'inference_input_sha256': digest(infer_path), 'device': torch.cuda.get_device_name(),
+              'packages': {n: importlib.metadata.version(n) for n in ('laya', 'torch', 'transformers')}}
+    dump(RUN / 'training_config.json', config)
+    losses = []
+    for epoch in range(EPOCHS):
+        order = list(range(len(items)))
+        random.Random(SEED + epoch).shuffle(order)
+        total = 0.0
+        for start in range(0, len(order), BATCH):
+            batch_ids = order[start:start + BATCH]
+            batch = collate_items([items[i] for i in batch_ids], agent.tok.pad_token_id)
+            model_inputs = [batch[k].to(agent.device) for k in ('input_ids', 'attention_mask',
+                                                               'marker_pos', 'marker_mask', 'qtype')]
+            labels = torch.tensor([train_rows[i]['label'] for i in batch_ids], device=agent.device)
+            optimizer.zero_grad(set_to_none=True)
+            logits, _ = model(*model_inputs)
+            loss = torch.nn.functional.cross_entropy(logits / temp, labels)
+            assert torch.isfinite(loss)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(active.values(), 1.0, error_if_nonfinite=True)
+            optimizer.step()
+            total += loss.item() * len(batch_ids)
+        losses.append(total / len(items))
+        dump(RUN / 'training_progress.json', {'epoch_losses': losses})
+        print(f'Epoch {epoch + 1}/{EPOCHS} loss {losses[-1]:.5f}', flush=True)
+    checkpoint = RUN / 'choice_head.safetensors'
+    temporary = checkpoint.with_suffix('.tmp')
+    save_file({k: p.detach().cpu().contiguous() for k, p in active.items()}, temporary)
+    temporary.replace(checkpoint)
+    model.eval()
+    with (RUN / 'predictions.jsonl').open('x', encoding='utf-8') as output:
+        for start in range(0, len(inference_rows), BATCH):
+            chunk = inference_rows[start:start + BATCH]
+            predictions = agent.predict_batch([r['state'] for r in chunk], QUESTIONS, batch_size=BATCH)
+            for row, raw in zip(chunk, predictions, strict=True):
+                output.write(json.dumps({'id': row['id'], 'raw': raw}) + '\n')
+    print(f'Scored {len(inference_rows)} calibration and test items', flush=True)
+
+
+def compare():
+    import numpy as np
+    from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
+
+    split = json.loads((RUN / 'split.json').read_text(encoding='utf-8'))['roles']
+    mapping = json.loads((OUT / 'mapping.json').read_text(encoding='utf-8'))
+    labels = {r['receipt']['id']: r['label'] for r in mapping if r['label'] is not None}
+    keys = {p: [k for k, role in split.items() if role == p] for p in ('calibration', 'test')}
+    scores = {}
+    output = {}
+    for name, directory in [('zero_shot', OUT), ('fine_tuned', RUN)]:
+        raw = records(directory / 'predictions.jsonl')
+        scores[name] = {r['id']: r['raw']['answers']['qwen_fails']['probabilities']['Fail'] for r in raw}
+        assert len(raw) == len(scores[name])
+        assert all(0 <= p <= 1 for p in scores[name].values())
+        cal, test = [[(labels[k], scores[name][k]) for k in keys[p]] for p in ('calibration', 'test')]
+        curve = [routing(cal, t, DELTA / (4 * len(GRID))) for t in GRID]
+        policies = {}
+        for method in ('clopper_pearson', 'hoeffding'):
+            eligible = [r for r in curve if r[method] is not None and r[method] <= ALPHA]
+            chosen = max(eligible, key=lambda r: (r['cheap_n'], -r['threshold']), default=None)
+            policies[method] = {'calibration': chosen,
+                                'test': routing(test, chosen['threshold'] if chosen else -1, DELTA / 8)}
+        output[name] = {'classification': metrics(test), 'calibration_curve': curve,
+                        'policies': policies, 'fixed_half': routing(test, .5, DELTA),
+                        'predictions_sha256': digest(directory / 'predictions.jsonl')}
+    by_contest = defaultdict(list)
+    for k in keys['test']:
+        by_contest[k.split('/')[0]].append(k)
+    clusters = list(by_contest.values())
+    rng = random.Random(SEED)
+    measures = {'accuracy': lambda y, p: np.mean(np.asarray(y) == (np.asarray(p) > .5)),
+                'auroc': roc_auc_score, 'average_precision': average_precision_score, 'brier': brier_score_loss}
+    differences = defaultdict(list)
+    for _ in range(2000):
+        ks = [k for cluster in rng.choices(clusters, k=len(clusters)) for k in cluster]
+        y = [labels[k] for k in ks]
+        if len(set(y)) < 2:
+            continue
+        zero, fine = ([scores[name][k] for k in ks] for name in ('zero_shot', 'fine_tuned'))
+        for name, measure in measures.items():
+            differences[name].append(measure(y, fine) - measure(y, zero))
+    output['paired_contest_bootstrap_delta_95'] = {
+        k: {'low': float(np.quantile(values, .025)), 'high': float(np.quantile(values, .975)),
+            'replicates': len(values)} for k, values in differences.items()}
+    output['choice_head_sha256'] = digest(RUN / 'choice_head.safetensors')
+    dump(RUN / 'results.json', output)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('phase', choices=('prepare', 'train', 'compare'))
+    RUN.mkdir(exist_ok=True)
+    {'prepare': prepare, 'train': train, 'compare': compare}[parser.parse_args().phase]()

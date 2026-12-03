@@ -369,3 +369,6 @@
 - 2026-12-03 COMPLETE: zero-shot Laya on first 431 Codeforces records (331 judged: 169 pass, 162 fail; 100 skips). No later items evaluated or submitted.
 - VERIFIED: 331 GPU predictions; held-out n=121, AUROC .485, AP .417; 275/331 inputs truncated. No nonempty cutoff met the illustrative 10% risk target.
 - Evidence: backend/data/bench/codeforces700_20261116/laya_zero_shot_v1; results SHA-256 e392c764b34e022d6eecd9c7e1e1d31a4921277dcbb1d465c6cb71fe601cbffa.
+- 2026-12-03 COMPLETE: four-epoch Laya choice-head fine-tune on RTX 5000 Ada. Contest-grouped train/calibration/test = 146/64/121.
+- VERIFIED: held-out AUROC .485 to .501 and Brier .276 to .252; all 121 decisions unchanged at 0.50. Neither model qualifies at the 10% risk target.
+- Evidence: backend/data/bench/codeforces700_20261116/laya_finetuned_v1 (head checkpoint, raw scores, fit log and paired comparisons); results SHA-256 74976516a6043e99d800e2e58dae095a54ca2709e07eeb433a00a50ae3e34646.
