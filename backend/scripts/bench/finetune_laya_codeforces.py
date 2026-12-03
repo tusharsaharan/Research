@@ -1,12 +1,13 @@
 """Fine-tune published Laya's choice head and compare on the frozen contest holdout."""
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
 import random
 
 from eval_laya_codeforces import (
-    ALPHA, DELTA, GRID, MODEL, OUT, QUESTIONS, WEIGHTS_SHA, digest, dump, metrics, records, routing,
+    ALPHA, DELTA, FIELDS, GRID, MODEL, OUT, QUESTIONS, WEIGHTS_SHA, digest, dump, metrics, records, routing,
 )
 
 RUN = OUT.with_name('laya_finetuned_v1')
@@ -44,6 +45,74 @@ def prepare():
     print(Counter(splits.values()), flush=True)
 
 
+def prepare_fresh():
+    from reconcile_codeforces import REJECTIONS
+    from submit_qwen_codeforces import code_from
+
+    data = OUT.parent
+    journal = data / 'official_codeforces_v1/submission_journal.jsonl'
+    rows = records(journal, 479)
+    assert len(rows) == len({r['id'] for r in rows}) == 479
+    old_contests = {r['id'].split('/')[0] for r in rows[:431]}
+    api_path = RUN / 'api_history.json'
+    api = {str(r['id']): r for r in json.loads(api_path.read_text(encoding='utf-8-sig'))['result']}
+    problems_path = data / 'train_problems.jsonl'
+    responses_path = data / 'qwen_answers_v1/train_responses.jsonl'
+    problems, responses = [{r['id']: r for r in records(path)} for path in (problems_path, responses_path)]
+    inputs, audit, labels = [], [], {}
+    for row in rows[431:]:
+        key = row['id']
+        contest = key.split('/')[0]
+        verdict = api.get(str(row.get('submission_id')))
+        if row['status'] == 'not_submitted':
+            reason = 'no submission'
+        elif contest in old_contests:
+            reason = 'contest exposed in initial 431'
+        else:
+            assert verdict and str(verdict['id']) == str(row['submission_id'])
+            problem = verdict['problem']
+            assert f"{problem['contestId']}/{problem['index']}" == key
+            assert row['handle'] in {a['handle'] for a in verdict['author']['members']}
+            official = verdict.get('verdict')
+            if official == 'OK' or official in REJECTIONS:
+                response = responses[key]
+                source = code_from(response['raw']['message']['content'])
+                assert source and hashlib.sha256(source.encode()).hexdigest() == row['code_sha256']
+                labels[key] = int(official != 'OK')
+                assert row.get('label') in (None, 'WRONG' if labels[key] else 'CORRECT')
+                state = '\n\n'.join(f'{name}: {problems[key][name] if isinstance(problems[key][name], str) else json.dumps(problems[key][name], ensure_ascii=False)}'
+                                    for name in FIELDS if problems[key].get(name))
+                inputs.append({'id': key, 'state': state})
+                audit.append({'receipt': row, 'official_api': verdict, 'label': labels[key],
+                              'qwen_response': response})
+                continue
+            reason = 'no final binary verdict'
+        audit.append({'receipt': row, 'official_api': verdict, 'excluded': reason})
+    contests = sorted({r['id'].split('/')[0] for r in inputs})
+    assert len(contests) == 10
+    random.Random(SEED).shuffle(contests)
+    roles = {c: 'train' if i < 5 else 'calibration' if i < 7 else 'test'
+             for i, c in enumerate(contests)}
+    splits = {r['id']: roles[r['id'].split('/')[0]] for r in inputs}
+    counts = {role: Counter(str(labels[k]) for k, p in splits.items() if p == role)
+              for role in ('train', 'calibration', 'test')}
+    dump(RUN / 'mapping.json', audit)
+    dump(RUN / 'split.json', {'roles': splits, 'counts': counts, 'contests': roles,
+         'source_sha256': {str(p): digest(p) for p in (journal, api_path, problems_path, responses_path)}})
+    dump(RUN / 'train.json', [{**r, 'label': labels[r['id']]} for r in inputs if splits[r['id']] == 'train'])
+    dump(RUN / 'inference_inputs.json', [r for r in inputs if splits[r['id']] != 'train'])
+    print(counts, roles, flush=True)
+
+
+def write_predictions(agent, inputs, path):
+    with path.open('x', encoding='utf-8') as output:
+        for start in range(0, len(inputs), BATCH):
+            chunk = inputs[start:start + BATCH]
+            predictions = agent.predict_batch([r['state'] for r in chunk], QUESTIONS, batch_size=BATCH)
+            for row, raw in zip(chunk, predictions, strict=True):
+                output.write(json.dumps({'id': row['id'], 'raw': raw}) + '\n')
+
+
 def train():
     import importlib.metadata
 
@@ -57,8 +126,6 @@ def train():
     assert torch.cuda.is_available() and digest(MODEL / 'model.safetensors') == WEIGHTS_SHA
     agent = laya.load(str(MODEL.resolve()), device='cuda')
     model = agent.model
-    model.train()
-    model.encoder.eval()
     active = {}
     for name, param in model.named_parameters():
         trainable = name.startswith(PARAMETER_PREFIXES)
@@ -73,6 +140,11 @@ def train():
     assert all(set(r) == {'id', 'state', 'label'} and r['label'] in (0, 1) for r in train_rows)
     assert all(set(r) == {'id', 'state'} for r in inference_rows)
     assert not ({r['id'] for r in train_rows} & {r['id'] for r in inference_rows})
+    if RUN.name == 'laya_fresh_v1':
+        write_predictions(agent, inference_rows, RUN / 'zero_shot_predictions.jsonl')
+        torch.manual_seed(SEED)
+    model.train()
+    model.encoder.eval()
     qid, question = next(iter(QUESTIONS.items()))
     internal = {qid: agent._to_internal(question)}
     items = [agent._encode_state(r['state'], [qid], internal) for r in train_rows]
@@ -113,12 +185,7 @@ def train():
     save_file({k: p.detach().cpu().contiguous() for k, p in active.items()}, temporary)
     temporary.replace(checkpoint)
     model.eval()
-    with (RUN / 'predictions.jsonl').open('x', encoding='utf-8') as output:
-        for start in range(0, len(inference_rows), BATCH):
-            chunk = inference_rows[start:start + BATCH]
-            predictions = agent.predict_batch([r['state'] for r in chunk], QUESTIONS, batch_size=BATCH)
-            for row, raw in zip(chunk, predictions, strict=True):
-                output.write(json.dumps({'id': row['id'], 'raw': raw}) + '\n')
+    write_predictions(agent, inference_rows, RUN / 'predictions.jsonl')
     print(f'Scored {len(inference_rows)} calibration and test items', flush=True)
 
 
@@ -127,13 +194,15 @@ def compare():
     from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 
     split = json.loads((RUN / 'split.json').read_text(encoding='utf-8'))['roles']
-    mapping = json.loads((OUT / 'mapping.json').read_text(encoding='utf-8'))
-    labels = {r['receipt']['id']: r['label'] for r in mapping if r['label'] is not None}
+    fresh = RUN.name == 'laya_fresh_v1'
+    mapping = json.loads(((RUN if fresh else OUT) / 'mapping.json').read_text(encoding='utf-8'))
+    labels = {r['receipt']['id']: r['label'] for r in mapping if r.get('label') is not None}
     keys = {p: [k for k, role in split.items() if role == p] for p in ('calibration', 'test')}
     scores = {}
     output = {}
-    for name, directory in [('zero_shot', OUT), ('fine_tuned', RUN)]:
-        raw = records(directory / 'predictions.jsonl')
+    baseline = RUN / 'zero_shot_predictions.jsonl' if fresh else OUT / 'predictions.jsonl'
+    for name, path in [('zero_shot', baseline), ('fine_tuned', RUN / 'predictions.jsonl')]:
+        raw = records(path)
         scores[name] = {r['id']: r['raw']['answers']['qwen_fails']['probabilities']['Fail'] for r in raw}
         assert len(raw) == len(scores[name])
         assert all(0 <= p <= 1 for p in scores[name].values())
@@ -147,7 +216,7 @@ def compare():
                                 'test': routing(test, chosen['threshold'] if chosen else -1, DELTA / 8)}
         output[name] = {'classification': metrics(test), 'calibration_curve': curve,
                         'policies': policies, 'fixed_half': routing(test, .5, DELTA),
-                        'predictions_sha256': digest(directory / 'predictions.jsonl')}
+                        'predictions_sha256': digest(path)}
     by_contest = defaultdict(list)
     for k in keys['test']:
         by_contest[k.split('/')[0]].append(k)
@@ -174,5 +243,9 @@ def compare():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phase', choices=('prepare', 'train', 'compare'))
+    parser.add_argument('--fresh', action='store_true')
+    args = parser.parse_args()
+    if args.fresh:
+        RUN = OUT.with_name('laya_fresh_v1')
     RUN.mkdir(exist_ok=True)
-    {'prepare': prepare, 'train': train, 'compare': compare}[parser.parse_args().phase]()
+    {'prepare': prepare_fresh if args.fresh else prepare, 'train': train, 'compare': compare}[args.phase]()

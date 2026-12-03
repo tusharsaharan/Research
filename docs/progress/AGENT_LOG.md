@@ -372,3 +372,6 @@
 - 2026-12-03 COMPLETE: four-epoch Laya choice-head fine-tune on RTX 5000 Ada. Contest-grouped train/calibration/test = 146/64/121.
 - VERIFIED: held-out AUROC .485 to .501 and Brier .276 to .252; all 121 decisions unchanged at 0.50. Neither model qualifies at the 10% risk target.
 - Evidence: backend/data/bench/codeforces700_20261116/laya_finetuned_v1 (head checkpoint, raw scores, fit log and paired comparisons); results SHA-256 74976516a6043e99d800e2e58dae095a54ca2709e07eeb433a00a50ae3e34646.
+- 2026-12-03 COMPLETE: fresh Laya pilot on 41 later judgments from 10 unexposed contests, split 13/14/14. Verified all 41 Qwen source hashes.
+- VERIFIED: held-out AUROC .531 for both models, identical decisions at .50, Brier .2835 to .2808. Three test contests; exploratory, no qualifying risk cutoff.
+- Evidence: backend/data/bench/codeforces700_20261116/laya_fresh_v1 (audit, checkpoint, scores, results SHA-256 44aeec293c40128ffbd482357660e73c70aabb2ee3e8ee28444ee3117de644f8). No submissions made.
