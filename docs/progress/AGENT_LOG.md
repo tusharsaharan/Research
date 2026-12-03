@@ -365,3 +365,7 @@
 - VERIFIED: official queue advanced to 432/700; 1197/E submission 399949096 returned Compilation error. Prior 431 records kept.
 - Evidence: backend/data/bench/codeforces700_20261116/official_codeforces_v1/{state.json,submission_journal.jsonl}; worker PID 2284, 24h cap, serial.
 - 2026-11-27 WAITING: stopped the prior worker at 466/700 and restarted with a final-verdict gate. Codeforces reports 26 pending; no new submission while the queue drains.
+- 2026-11-27 RUNNING: resumed after Codeforces API HTTP 521, reconciled 35 final verdicts, and verified 1325/A Accepted (399962607), 473/700. Worker PID 23964 retains the saved deadline and final-verdict gate.
+- 2026-12-03 COMPLETE: zero-shot Laya on first 431 Codeforces records (331 judged: 169 pass, 162 fail; 100 skips). No later items evaluated or submitted.
+- VERIFIED: 331 GPU predictions; held-out n=121, AUROC .485, AP .417; 275/331 inputs truncated. No nonempty cutoff met the illustrative 10% risk target.
+- Evidence: backend/data/bench/codeforces700_20261116/laya_zero_shot_v1; results SHA-256 e392c764b34e022d6eecd9c7e1e1d31a4921277dcbb1d465c6cb71fe601cbffa.
