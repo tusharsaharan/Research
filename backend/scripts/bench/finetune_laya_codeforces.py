@@ -113,6 +113,49 @@ def write_predictions(agent, inputs, path):
                 output.write(json.dumps({'id': row['id'], 'raw': raw}) + '\n')
 
 
+def prepare_200():
+    fresh = OUT.with_name('laya_fresh_v1')
+    old_inputs = OUT / 'inputs.json'
+    old_mapping = OUT / 'mapping.json'
+    fresh_train = fresh / 'train.json'
+    fresh_inputs = fresh / 'inference_inputs.json'
+    fresh_mapping = fresh / 'mapping.json'
+    fresh_split = fresh / 'split.json'
+    read = lambda path: json.loads(path.read_text(encoding='utf-8'))
+    mapping = [r for path in (old_mapping, fresh_mapping) for r in read(path)
+               if r.get('label') is not None]
+    labels = {r['receipt']['id']: r['label'] for r in mapping}
+    assert len(labels) == len(mapping) == 372
+    old_roles = {r['receipt']['id']: r['split'] for r in mapping if 'split' in r}
+    old = read(old_inputs)
+    candidates = sorted((r for r in old if old_roles[r['id']] == 'calibration'), key=lambda r: r['id'])
+    recent_train = read(fresh_train)
+    assert len(candidates) == 210 and len(recent_train) == 13
+    train_rows = [{**r, 'label': labels[r['id']]} for r in random.Random(SEED).sample(candidates, 187)]
+    train_rows.extend(recent_train)
+    old_test = [r for r in old if old_roles[r['id']] == 'test']
+    recent_inputs = read(fresh_inputs)
+    inference = old_test + recent_inputs
+    fresh_roles = read(fresh_split)['roles']
+    roles = {**{r['id']: 'train' for r in train_rows}, **{r['id']: 'test' for r in old_test},
+             **{r['id']: fresh_roles[r['id']] for r in recent_inputs}}
+    cohorts = {**{r['id']: 'original_holdout' for r in old_test},
+               **{r['id']: 'later_holdout' for r in recent_inputs if fresh_roles[r['id']] == 'test'}}
+    counts = Counter(roles.values())
+    assert counts == {'train': 200, 'calibration': 14, 'test': 135}
+    groups = [{k.split('/')[0] for k, role in roles.items() if role == target}
+              for target in ('train', 'calibration', 'test')]
+    assert sum(map(len, groups)) == len(set.union(*groups))
+    dump(RUN / 'train.json', train_rows)
+    dump(RUN / 'inference_inputs.json', inference)
+    dump(RUN / 'mapping.json', [r for r in mapping if r['receipt']['id'] in roles])
+    dump(RUN / 'split.json', {'roles': roles, 'test_cohorts': cohorts, 'counts': counts,
+         'unused_development': sorted({r['id'] for r in candidates} - roles.keys()),
+         'source_sha256': {str(p): digest(p) for p in
+                           (old_inputs, old_mapping, fresh_train, fresh_inputs, fresh_mapping, fresh_split)}})
+    print(counts, 'training labels', Counter(r['label'] for r in train_rows), flush=True)
+
+
 def train():
     import importlib.metadata
 
@@ -140,7 +183,7 @@ def train():
     assert all(set(r) == {'id', 'state', 'label'} and r['label'] in (0, 1) for r in train_rows)
     assert all(set(r) == {'id', 'state'} for r in inference_rows)
     assert not ({r['id'] for r in train_rows} & {r['id'] for r in inference_rows})
-    if RUN.name == 'laya_fresh_v1':
+    if RUN.name in ('laya_fresh_v1', 'laya_200_v1'):
         write_predictions(agent, inference_rows, RUN / 'zero_shot_predictions.jsonl')
         torch.manual_seed(SEED)
     model.train()
@@ -193,8 +236,10 @@ def compare():
     import numpy as np
     from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 
-    split = json.loads((RUN / 'split.json').read_text(encoding='utf-8'))['roles']
-    fresh = RUN.name == 'laya_fresh_v1'
+    split_data = json.loads((RUN / 'split.json').read_text(encoding='utf-8'))
+    split = split_data['roles']
+    cohorts = split_data.get('test_cohorts', {})
+    fresh = RUN.name in ('laya_fresh_v1', 'laya_200_v1')
     mapping = json.loads(((RUN if fresh else OUT) / 'mapping.json').read_text(encoding='utf-8'))
     labels = {r['receipt']['id']: r['label'] for r in mapping if r.get('label') is not None}
     keys = {p: [k for k, role in split.items() if role == p] for p in ('calibration', 'test')}
@@ -217,6 +262,12 @@ def compare():
         output[name] = {'classification': metrics(test), 'calibration_curve': curve,
                         'policies': policies, 'fixed_half': routing(test, .5, DELTA),
                         'predictions_sha256': digest(path)}
+        if cohorts:
+            output[name]['test_cohorts'] = {}
+            for cohort in sorted(set(cohorts.values())):
+                rows = [(labels[k], scores[name][k]) for k, c in cohorts.items() if c == cohort]
+                output[name]['test_cohorts'][cohort] = {'classification': metrics(rows),
+                                                        'fixed_half': routing(rows, .5, DELTA)}
     by_contest = defaultdict(list)
     for k in keys['test']:
         by_contest[k.split('/')[0]].append(k)
@@ -243,9 +294,14 @@ def compare():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('phase', choices=('prepare', 'train', 'compare'))
-    parser.add_argument('--fresh', action='store_true')
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument('--fresh', action='store_true')
+    variant.add_argument('--train200', action='store_true')
     args = parser.parse_args()
     if args.fresh:
         RUN = OUT.with_name('laya_fresh_v1')
+    if args.train200:
+        RUN = OUT.with_name('laya_200_v1')
     RUN.mkdir(exist_ok=True)
-    {'prepare': prepare_fresh if args.fresh else prepare, 'train': train, 'compare': compare}[args.phase]()
+    preparation = prepare_200 if args.train200 else prepare_fresh if args.fresh else prepare
+    {'prepare': preparation, 'train': train, 'compare': compare}[args.phase]()
