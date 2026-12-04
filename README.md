@@ -125,8 +125,9 @@ Set `GATEWAY_LAYA_DEVICE=cuda` on a CUDA-capable host with the appropriate PyTor
 - `GATEWAY_LAYA_MODE=shadow` shows the experimental recommendation and failure score in
   `x_gateway.laya_routing` and the demo UI. The existing cascade dispatches each request.
 - `GATEWAY_LAYA_MODE=dry_run` uses Laya to choose which mock model answers. Set
-  `GATEWAY_DRY_RUN=true` and `GATEWAY_CHEAP__MODEL=qwen3.6:35b`. The demonstration
-  cutoff is 0.50, and no calibrated risk bound is reported.
+  `GATEWAY_DRY_RUN=true`, `GATEWAY_CHEAP__MODEL=qwen3.6:35b`, and
+  `GATEWAY_CHEAP__BASE_URL=http://localhost:11434/v1` for the nested model configuration.
+  The demo uses mock clients and reports a cutoff of 0.50.
 
 The scorer uses the original user text. For comparison with the Codeforces benchmark, send
 the problem-only text with the saved input format. Laya estimates failure for
