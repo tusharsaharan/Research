@@ -116,10 +116,28 @@ serving claim. See [paired router results](backend/data/bench/router_baselines_t
 
 ### Experimental Laya router
 
-The gateway can load the [200-problem Laya choice head](docs/research/laya-codeforces/README.md)
-from the local benchmark artifacts. Install the optional backend dependency with
-`python -m pip install -e "./backend[laya]"` from the project root. Laya uses CPU by default.
-Set `GATEWAY_LAYA_DEVICE=cuda` on a CUDA-capable host with the appropriate PyTorch build.
+To run the same mixed-domain Laya checkpoint as the local demo, run these commands from the project root in an activated Python environment.
+
+```sh
+python -m pip install -e "./backend[laya]"
+python backend/scripts/setup_laya.py
+```
+
+The setup command downloads the pinned public Laya base from Hugging Face and the fine-tuned head from the [GitHub release](https://github.com/tusharsaharan/Research/releases/tag/laya-router-v1). It writes the files to the gateway's default paths and verifies their SHA-256 checksums. The first download takes about 950 MB. Add `--variant both` to install the [Codeforces-only head](docs/research/laya-codeforces/README.md) too. Add `--check` to verify the requested variant's existing files. Laya uses CPU by default. Set `GATEWAY_LAYA_DEVICE=cuda` on a CUDA-capable host with the appropriate PyTorch build.
+
+For the mixed-domain demo on Windows PowerShell, start the backend from the project root with:
+
+```powershell
+$env:GATEWAY_LAYA_MODE = "dry_run"
+$env:GATEWAY_LAYA_VARIANT = "general"
+$env:GATEWAY_DRY_RUN = "true"
+$env:GATEWAY_CHEAP__MODEL = "qwen3.6:35b"
+$env:GATEWAY_CHEAP__BASE_URL = "http://localhost:11434/v1"
+cd backend
+python -m uvicorn gateway.modules.m5_gateway.main:app --host 127.0.0.1 --port 8000
+```
+
+The mock demo runs Laya locally and can start without Ollama, Qwen weights, or API keys.
 
 - `GATEWAY_LAYA_MODE=off` is the default.
 - `GATEWAY_LAYA_MODE=shadow` shows the experimental recommendation and failure score in
@@ -134,7 +152,7 @@ the problem-only text with the saved input format. Laya estimates failure for
 `qwen3.6:35b`; the experiment did not establish a live serving threshold. The gateway
 verifies the base checkpoint and head hashes before first use. Set `GATEWAY_LAYA_BASE_PATH`
 and `GATEWAY_LAYA_HEAD_PATH` if your copies of the artifacts live outside the default
-`backend/data/bench/` paths. Those weights are local research artifacts.
+`backend/data/bench/` paths.
 
 Set `GATEWAY_LAYA_VARIANT=general` to use the mixed-domain pilot in either experimental
 mode. It uses the same published base and a separately pinned head trained on judged
