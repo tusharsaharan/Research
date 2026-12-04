@@ -137,7 +137,7 @@ cd backend
 python -m uvicorn gateway.modules.m5_gateway.main:app --host 127.0.0.1 --port 8000
 ```
 
-The mock demo runs Laya locally and can start without Ollama, Qwen weights, or API keys.
+The mock demo runs Laya locally and can start without Ollama, Qwen weights, or API keys. In a second terminal at the project root, run `npm install` once and then `npm run dev:frontend`. Open [the demo](http://localhost:8080/demo) and select **Arithmetic** to see the Laya score and chosen tier.
 
 - `GATEWAY_LAYA_MODE=off` is the default.
 - `GATEWAY_LAYA_MODE=shadow` shows the experimental recommendation and failure score in

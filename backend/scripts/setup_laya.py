@@ -11,7 +11,6 @@ from urllib import request
 from gateway.config import Settings
 from gateway.modules.m4_router.laya import BASE_HASHES, GENERAL_HEAD_HASH, HEAD_HASH
 
-
 BACKEND = Path(__file__).resolve().parents[1]
 BASE_REPO = "convaiinnovations/laya"
 BASE_REVISION = "ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5"
