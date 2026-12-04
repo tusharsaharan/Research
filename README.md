@@ -123,7 +123,7 @@ python -m pip install -e "./backend[laya]"
 python backend/scripts/setup_laya.py
 ```
 
-The setup command downloads the pinned public Laya base from Hugging Face and the fine-tuned head from the [GitHub release](https://github.com/tusharsaharan/Research/releases/tag/laya-router-v1). It writes the files to the gateway's default paths and verifies their SHA-256 checksums. The first download takes about 950 MB. Add `--variant both` to install the [Codeforces-only head](docs/research/laya-codeforces/README.md) too. Add `--check` to verify the requested variant's existing files. Laya uses CPU by default. Set `GATEWAY_LAYA_DEVICE=cuda` on a CUDA-capable host with the appropriate PyTorch build.
+The setup command downloads the pinned public Laya base from Hugging Face and the fine-tuned head from the [GitHub release](https://github.com/tusharsaharan/Research/releases/tag/laya-router-v1). It writes the files to the gateway's default paths and verifies their SHA-256 checksums. The first download takes about 950 MB, plus the Python dependencies. If interrupted, run the same command again to reuse the Hugging Face cache and any verified files. Add `--variant both` to install the [Codeforces-only head](docs/research/laya-codeforces/README.md) too. Add `--check` to verify the requested variant's existing files. Laya uses CPU by default. Set `GATEWAY_LAYA_DEVICE=cuda` on a CUDA-capable host with the appropriate PyTorch build.
 
 For the mixed-domain demo on Windows PowerShell, start the backend from the project root with:
 

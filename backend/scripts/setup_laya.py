@@ -1,6 +1,7 @@
 """Download the exact Laya checkpoints used by the experimental gateway."""
 
 import argparse
+from functools import partial
 from hashlib import file_digest
 from pathlib import Path
 from shutil import copyfileobj
@@ -12,7 +13,8 @@ from gateway.modules.m4_router.laya import BASE_HASHES, GENERAL_HEAD_HASH, HEAD_
 
 
 BACKEND = Path(__file__).resolve().parents[1]
-BASE_URL = "https://huggingface.co/convaiinnovations/laya/resolve/ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5"
+BASE_REPO = "convaiinnovations/laya"
+BASE_REVISION = "ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5"
 RELEASE_URL = "https://github.com/tusharsaharan/Research/releases/download/laya-router-v1"
 HEADS = {
     "general": ("laya_general_head_path", "laya-general-choice-head.safetensors", GENERAL_HEAD_HASH),
@@ -31,7 +33,17 @@ def matches(path: Path, checksum: str) -> bool:
         return file_digest(source, "sha256").hexdigest() == checksum
 
 
-def install(opener, url: str, path: Path, checksum: str, check_only: bool) -> None:
+def open_base(name: str, proxies: dict[str, str]):
+    from huggingface_hub import hf_hub_download
+
+    cached = hf_hub_download(
+        repo_id=BASE_REPO, revision=BASE_REVISION, filename=name,
+        proxies={scheme: proxy for scheme, proxy in proxies.items() if scheme in {"http", "https"}},
+    )
+    return Path(cached).open("rb")
+
+
+def install(open_source, path: Path, checksum: str, check_only: bool) -> None:
     relative = path.relative_to(BACKEND)
     if matches(path, checksum):
         print(f"Verified {relative}", flush=True)
@@ -44,7 +56,7 @@ def install(opener, url: str, path: Path, checksum: str, check_only: bool) -> No
     with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", suffix=".part", delete=False) as file:
         partial = Path(file.name)
         try:
-            with opener.open(url, timeout=90) as response:
+            with open_source() as response:
                 copyfileobj(response, file, length=1024 * 1024)
             file.close()
             if not matches(partial, checksum):
@@ -70,10 +82,11 @@ def main() -> None:
     variants = HEADS if args.variant == "both" else (args.variant,)
     try:
         for name, checksum in BASE_HASHES.items():
-            install(opener, f"{BASE_URL}/{name}", base / name, checksum, args.check)
+            install(partial(open_base, name, proxies), base / name, checksum, args.check)
         for variant in variants:
             setting, name, checksum = HEADS[variant]
-            install(opener, f"{RELEASE_URL}/{name}", artifact_path(setting), checksum, args.check)
+            install(partial(opener.open, f"{RELEASE_URL}/{name}", timeout=90),
+                    artifact_path(setting), checksum, args.check)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"Laya setup failed: {exc}\n")
 
