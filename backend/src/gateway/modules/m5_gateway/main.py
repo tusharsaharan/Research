@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from gateway.config import get_settings
+from gateway.modules.m4_router.laya import THRESHOLD as LAYA_THRESHOLD
 from gateway.modules.m6_telegram.db import LogDB
 from gateway.modules.m7_eval.evaluate import curve_points
 from gateway.modules.m8_dashboard.dashboard import (
@@ -121,6 +122,7 @@ async def healthz():
     from gateway.tokenizer import TokenCounter
 
     ds = data_state(gw.calibration)
+    laya_dry_run = gw.settings.laya_mode == "dry_run"
 
     return {
         "status": "ok",
@@ -128,15 +130,16 @@ async def healthz():
         "version": app.version,
         "llmlingua2_available": _llm2_available(),
         "llmlingua2_enabled": s.llmlingua2,
-        "calibration_n": len(gw.calibration),
+        "calibration_n": 0 if laya_dry_run else len(gw.calibration),
         "calibration_real": is_real,
         "data_state": ds["state"],
         "data_state_real_n": ds["real_n"],
         "calibration_bench_n": bench_n,
         "calibration_pad_n": pad_n,
-        "threshold": gw.calibrator.threshold,
+        "threshold": LAYA_THRESHOLD if laya_dry_run else gw.calibrator.threshold,
         "router_source": gw.router_source,
-        "group_thresholds": gw.calibrator.group_thresholds if gw.calibrator.is_mondrian else {},
+        "laya_mode": gw.settings.laya_mode,
+        "group_thresholds": gw.calibrator.group_thresholds if gw.calibrator.is_mondrian and not laya_dry_run else {},
         "cheap_model": s.cheap.model,
         "premium_model": s.premium.model,
         "tokenizer_backend": TokenCounter().backend,
@@ -227,8 +230,8 @@ async def _stream_chat(request: ChatCompletionRequest):  # type: ignore[no-untyp
     gw = gateway()
     user_text = gw._last_user_text(request)
     compressed = await gw.compressor.compress(user_text)
-    score = gw.router.scorer.score(compressed.compressed)
-    tier = "premium" if gw.calibrator.route_premium(score) else "cheap"
+    decision, preview = await gw.decide_route(user_text, compressed.compressed)
+    score, threshold, tier = decision
     client = gw.router.premium_client if tier == "premium" else gw.router.cheap_client
     task_id = f"cmg-{int(_time.time() * 1e6)}"
     created = int(_time.time())
@@ -240,15 +243,15 @@ async def _stream_chat(request: ChatCompletionRequest):  # type: ignore[no-untyp
         task_id=task_id,
         model_routed=client.model,
         score=score,
-        threshold=gw.calibrator.threshold,
-        tier=tier,  # type: ignore[arg-type]
+        threshold=threshold,
+        tier=tier,
         response="",
         prompt_tokens=prompt_tokens,
         completion_tokens=0,
         cost_est_usd=gw.router._estimate_cost(tier, prompt_tokens, 0),
         dry_run=gw.settings.dry_run,
     )
-    meta_obj = gw.build_meta(compressed, stub_dispatch, user_text)
+    meta_obj = gw.build_meta(compressed, stub_dispatch, user_text, preview)
     meta = meta_obj.model_dump()
     first = {
         "id": task_id,

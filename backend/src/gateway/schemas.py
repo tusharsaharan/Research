@@ -118,6 +118,16 @@ class ChatChoice(BaseModel):
     finish_reason: str = "stop"
 
 
+class LayaRouting(BaseModel):
+    mode: Literal["shadow", "dry_run"]
+    checkpoint: str
+    target_model: str
+    certified: Literal[False] = False
+    score: float | None = None
+    threshold: float
+    suggested_tier: TIER | None = None
+
+
 class GatewayMeta(BaseModel):
     original_tokens: int = 0
     compressed_tokens: int = 0
@@ -131,8 +141,9 @@ class GatewayMeta(BaseModel):
     estimated_cost_savings_usd: float = 0.0
     reasoning_budget: int = 0
     budget_delta_hinglish_en: int | None = None
-    error_bound: float = 0.05
+    error_bound: float | None = 0.05
     calibration_n: int = 0
+    laya_routing: LayaRouting | None = None
 
 
 class ChatCompletionResponse(BaseModel):

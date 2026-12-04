@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from typing import NamedTuple, Protocol
 
 from gateway.llm import BaseLLMClient
 from gateway.modules.m1_pipeline.hinglish import language_group
@@ -13,8 +14,18 @@ from gateway.pricing import (
     PREMIUM_PER_1K_USD,
     estimate_cost_usd,
 )
-from gateway.schemas import DispatchResult
+from gateway.schemas import TIER, DispatchResult
 from gateway.tokenizer import TokenCounter
+
+
+class Scorer(Protocol):
+    def score(self, text: str) -> float: ...
+
+
+class RoutingDecision(NamedTuple):
+    score: float
+    threshold: float
+    tier: TIER
 
 
 class CascadeRouter:
@@ -26,7 +37,7 @@ class CascadeRouter:
         calibrator: ConformalCalibrator,
         cheap_client: BaseLLMClient,
         premium_client: BaseLLMClient,
-        scorer: DifficultyScorer | None = None,
+        scorer: Scorer | None = None,
         counter: TokenCounter | None = None,
         dry_run: bool = True,
         cheap_cost_per_1k: float = CHEAP_PER_1K_USD,
@@ -49,10 +60,7 @@ class CascadeRouter:
         inp, out = self.cost_per_1k[tier]
         return estimate_cost_usd(prompt_tokens, completion_tokens, inp, out)
 
-    async def dispatch_query(
-        self, text: str, task_id: str | None = None, temperature: float = 0.0, max_tokens: int | None = None
-    ) -> DispatchResult:
-        task_id = task_id or f"cmg-{id(self):x}-{int(time.time() * 1e6)}"
+    def classify(self, text: str) -> RoutingDecision:
         score = self.scorer.score(text)
         # Per-language thresholds when the calibrator was fitted per group
         # (Mondrian); otherwise route_premium falls back to the pooled threshold.
@@ -63,6 +71,14 @@ class CascadeRouter:
             else self.calibrator.threshold
         )
         tier = "premium" if self.calibrator.route_premium(score, group) else "cheap"
+        return RoutingDecision(score, threshold, tier)
+
+    async def dispatch_query(
+        self, text: str, task_id: str | None = None, temperature: float = 0.0, max_tokens: int | None = None,
+        *, decision: RoutingDecision | None = None,
+    ) -> DispatchResult:
+        task_id = task_id or f"cmg-{id(self):x}-{int(time.time() * 1e6)}"
+        score, threshold, tier = decision if decision is not None else self.classify(text)
         client = self.premium_client if tier == "premium" else self.cheap_client
 
         start = time.perf_counter()

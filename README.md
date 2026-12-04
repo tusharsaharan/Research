@@ -114,6 +114,27 @@ cheap at alpha 0.10. Preserve the 30/10/60 scorer_train/pilot/cert split and opt
 v2 policy. Audit model bindings and repeated daily certification before any new
 serving claim. See [paired router results](backend/data/bench/router_baselines_table_paired_gsm8k.md).
 
+### Experimental Laya router
+
+The gateway can load the [200-problem Laya choice head](docs/research/laya-codeforces/README.md)
+from the local benchmark artifacts. Install the optional backend dependency with
+`python -m pip install -e "./backend[laya]"` from the project root. Laya uses CPU by default.
+Set `GATEWAY_LAYA_DEVICE=cuda` on a CUDA-capable host with the appropriate PyTorch build.
+
+- `GATEWAY_LAYA_MODE=off` is the default.
+- `GATEWAY_LAYA_MODE=shadow` shows the experimental recommendation and failure score in
+  `x_gateway.laya_routing` and the demo UI. The existing cascade dispatches each request.
+- `GATEWAY_LAYA_MODE=dry_run` uses Laya to choose which mock model answers. Set
+  `GATEWAY_DRY_RUN=true` and `GATEWAY_CHEAP__MODEL=qwen3.6:35b`. The demonstration
+  cutoff is 0.50, and no calibrated risk bound is reported.
+
+The scorer uses the original user text. For comparison with the Codeforces benchmark, send
+the problem-only text with the saved input format. Laya estimates failure for
+`qwen3.6:35b`; the experiment did not establish a live serving threshold. The gateway
+verifies the base checkpoint and head hashes before first use. Set `GATEWAY_LAYA_BASE_PATH`
+and `GATEWAY_LAYA_HEAD_PATH` if your copies of the artifacts live outside the default
+`backend/data/bench/` paths. Those weights are local research artifacts.
+
 ## Reproduction and project entry points
 
 - [Raw evidence snapshot and checksum manifest](https://github.com/tusharsaharan/Research/releases/tag/evidence-2026-11-07)

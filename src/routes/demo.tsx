@@ -206,8 +206,25 @@ function DemoPage() {
               </p>
               <dl className="mt-4">
                 <Row k="Difficulty score" v={meta.difficulty_score.toFixed(3)} />
-                <Row k="Threshold" v={meta.conformal_threshold.toFixed(3)} />
-                <Row k="Error budget" v={`${(meta.error_bound * 100).toFixed(0)}%`} />
+                <Row
+                  k={meta.laya_routing?.mode === "dry_run" ? "Demo cutoff" : "Threshold"}
+                  v={meta.conformal_threshold.toFixed(3)}
+                />
+                {meta.error_bound != null && (
+                  <Row k="Error budget" v={`${(meta.error_bound * 100).toFixed(0)}%`} />
+                )}
+                {meta.laya_routing && (
+                  <>
+                    <Row
+                      k={meta.laya_routing.mode === "shadow" ? "Laya shadow score" : "Laya dry-run score"}
+                      v={meta.laya_routing.score?.toFixed(3) ?? "Unavailable"}
+                    />
+                    <Row
+                      k="Laya suggestion"
+                      v={`${meta.laya_routing.target_model} · ${meta.laya_routing.suggested_tier ?? "unavailable"}`}
+                    />
+                  </>
+                )}
               </dl>
               <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
                 Scores above the threshold go to the large model.

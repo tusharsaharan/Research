@@ -14,8 +14,17 @@ export interface GatewayMeta {
   estimated_cost_savings_usd: number;
   reasoning_budget: number;
   budget_delta_hinglish_en: number | null;
-  error_bound: number;
+  error_bound: number | null;
   calibration_n: number;
+  laya_routing?: {
+    mode: "shadow" | "dry_run";
+    checkpoint: string;
+    target_model: string;
+    certified: false;
+    score: number | null;
+    threshold: number;
+    suggested_tier: "cheap" | "premium" | null;
+  } | null;
 }
 
 export interface ChatResponse {

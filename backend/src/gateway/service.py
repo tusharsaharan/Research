@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -13,7 +15,8 @@ from gateway.modules.m2_compressor.compressor import Compressor
 from gateway.modules.m3_conformal.conformal import ConformalCalibrator
 from gateway.modules.m4_router.certified import load_certified, premium_threshold
 from gateway.modules.m4_router.difficulty import DifficultyScorer
-from gateway.modules.m4_router.router import CascadeRouter
+from gateway.modules.m4_router.laya import CHECKPOINT, TARGET_MODEL, THRESHOLD, LayaScorer
+from gateway.modules.m4_router.router import CascadeRouter, RoutingDecision, Scorer
 from gateway.modules.m6_telegram.db import LogDB
 from gateway.modules.m9_reasoning.budget import (
     HinglishEnglishBudgetComparator,
@@ -24,8 +27,11 @@ from gateway.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
     GatewayMeta,
+    LayaRouting,
 )
 from gateway.tokenizer import TokenCounter
+
+logger = logging.getLogger(__name__)
 
 
 def default_calibration(n: int = 2000, seed: int = 42) -> list[CalibSample]:
@@ -63,6 +69,12 @@ class Gateway:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         s = self.settings
+        if s.laya_mode == "dry_run" and (not s.dry_run or s.cheap.model != TARGET_MODEL):
+            raise ValueError(f"Laya dry-run routing requires GATEWAY_DRY_RUN=true and cheap model {TARGET_MODEL}")
+        self.laya = (
+            LayaScorer(s.laya_base_path, s.laya_head_path, s.laya_device)
+            if s.laya_mode != "off" else None
+        )
         self.counter = TokenCounter()
 
         distilled_map: dict[str, str] = {}
@@ -98,7 +110,7 @@ class Gateway:
 
         # Prefer the router certified on real benchmark data (scripts/bench/certify.py):
         # learned scorer + per-language thresholds. Otherwise keep the heuristic demo router.
-        scorer = DifficultyScorer(self.counter)
+        scorer: Scorer = DifficultyScorer(self.counter)
         self.router_source = "heuristic (no certified artifacts)"
         certified = load_certified(s.data_dir) if s.use_certified_router else None
         if certified is not None:
@@ -128,6 +140,8 @@ class Gateway:
             counter=self.counter,
             dry_run=s.dry_run,
         )
+        if s.laya_mode == "dry_run":
+            self.router_source = "Laya Codeforces choice head (uncertified dry run)"
 
         self.budget_estimator = ReasoningBudgetEstimator(self.counter)
         self.budget_comparator = HinglishEnglishBudgetComparator(self.budget_estimator)
@@ -136,7 +150,26 @@ class Gateway:
     def _mock_compressed() -> str:
         return "[[COMPRESSED]]"
 
-    def build_meta(self, compressed, dispatch, user_text: str) -> GatewayMeta:
+    async def decide_route(self, user_text: str, compressed: str) -> tuple[RoutingDecision, LayaRouting | None]:
+        if self.laya is None:
+            return self.router.classify(compressed), None
+        mode = self.settings.laya_mode
+        assert mode != "off"
+        preview = LayaRouting(mode=mode, checkpoint=CHECKPOINT, target_model=TARGET_MODEL, threshold=THRESHOLD)
+        try:
+            preview.score = await asyncio.to_thread(self.laya.score, user_text)
+            preview.suggested_tier = "cheap" if preview.score <= THRESHOLD else "premium"
+        except Exception as exc:
+            logger.warning("Laya prediction unavailable: %s", type(exc).__name__)
+        if mode == "shadow":
+            return self.router.classify(compressed), preview
+        return RoutingDecision(
+            preview.score if preview.score is not None else 1.0,
+            THRESHOLD,
+            preview.suggested_tier or "premium",
+        ), preview
+
+    def build_meta(self, compressed, dispatch, user_text: str, laya: LayaRouting | None = None) -> GatewayMeta:
         premium_cost = self.router._estimate_cost(
             "premium", compressed.token_original, dispatch.completion_tokens
         )
@@ -146,7 +179,8 @@ class Gateway:
         budget_delta = (
             self.budget_comparator.delta(user_text, gloss) if gloss is not None else None
         )
-        n_cal = len(self.calibration)
+        laya_dispatch = laya is not None and laya.mode == "dry_run"
+        n_cal = 0 if laya_dispatch else len(self.calibration)
         # Primary guarantee is the Hoeffding LTT bound from the calibrator
         # (R_hat + sqrt(log(m/delta)/2n)), not the simple 1/(n+1) split-conformal bound.
         error_bound = (
@@ -165,17 +199,19 @@ class Gateway:
             estimated_cost_savings_usd=round(savings, 8),
             reasoning_budget=budget.reasoning_tokens,
             budget_delta_hinglish_en=budget_delta,
-            error_bound=error_bound,
+            error_bound=None if laya_dispatch else error_bound,
             calibration_n=n_cal,
+            laya_routing=laya,
         )
 
     async def handle(self, request: ChatCompletionRequest) -> ChatCompletionResponse:
         user_text = self._last_user_text(request)
         compressed = await self.compressor.compress(user_text)
+        decision, preview = await self.decide_route(user_text, compressed.compressed)
         dispatch = await self.router.dispatch_query(
-            compressed.compressed, temperature=request.temperature, max_tokens=request.max_tokens
+            compressed.compressed, temperature=request.temperature, max_tokens=request.max_tokens, decision=decision,
         )
-        meta = self.build_meta(compressed, dispatch, user_text)
+        meta = self.build_meta(compressed, dispatch, user_text, preview)
 
         response = ChatCompletionResponse(
             id=dispatch.task_id,
