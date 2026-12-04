@@ -1,0 +1,155 @@
+\documentclass[12pt,oneside,english,singlespacing,parskip,headsepline]{Thesis}
+\usepackage{amsmath,amssymb,tabularx}
+\geometry{paper=a4paper,inner=20mm,outer=20mm,bindingoffset=5mm,top=25mm,bottom=20mm}
+\thesistitle{Prompt Compression and Model Routing for Hinglish}
+\begin{document}
+\pagestyle{thesis}
+\appendix
+\setcounter{chapter}{1}
+\renewcommand{\thepage}{B-\arabic{page}}
+\chapter{Sahil Gupta's Contribution: Codeforces and Laya}
+\label{app:codeforces}
+
+\section{Contribution and project scope}
+Sahil Gupta's contribution was the Codeforces branch of the model-routing study. The work covered the reproducible Qwen generation workflow on the Ubuntu RTX 5000 Ada workstation, dataset and prompt freezing, program extraction, official-judge evaluation and receipt reconciliation, and the use of these outcomes as supervision for Laya. It included zero-shot inference, supervised fine-tuning, contest-level evaluation, risk calculations, and reporting of negative results. The Codeforces benchmark supplies an observed signal of cheap-model correctness through executable judging. It complements the thesis's Hinglish compression and paired language-routing experiments and measures a different task.
+
+The workstation workflow was first exercised with Qwen on GSM8K and individual programming problems. The GSM8K collection preserved 8,792 responses, with 7,473 training and 1,319 test responses. This was an output collection rather than an accuracy result. The Codeforces study became the primary executable evaluation. A separate assistant-generated comparison produced 535 attempted answers (417 native train, 118 native test) before the collection stopped, with 15 C++-unsupported items and 150 pending. The exact assistant model version was unavailable and the attempts did not establish a verified premium comparator. The routing analysis here uses the frozen Qwen outputs and official judge labels, with premium accuracy treated as an oracle assumption.
+
+\section{Problem collection and Qwen generation}
+We froze the Hugging Face \texttt{open-r1/codeforces} default dataset at revision
+\newline\texttt{fbe3f6e903ee854eec2e69e9d96d0306cde59baf}.
+The 700-problem collection contained 500 native training and 200 native test records, selected in source order after identifier and normalized-statement deduplication. Previously exposed 852A and 852B were excluded. Native dataset splits are distinct from the contest-grouped splits used for Laya.
+
+The frozen \texttt{qwen3.6:35b} model received one independent prompt per problem. The allowed fields were the title, statement, input and output formats, interaction information, notes, public examples, and time and memory limits. Prompts requested a complete C++17 solution with a concise explanation and complexity. Editorials, hidden tests, checkers, and reference solutions were withheld. The decoding settings were temperature 0, seed 42, thinking disabled, a 32,768-token context, and an 8,192-token output cap. Raw responses and prompt hashes were saved before judging.
+
+\section{Official judging and account provenance}
+We mapped contest ID and problem index to official submission routes, extracted a C++ program from the frozen response, and recorded the compiler, submitted source hash, account handle, and official receipt. Final verdicts were reconciled by submission ID against the Codeforces API. Acceptance gives the binary label 0. Official compilation, runtime, time-limit, and other failure verdicts give label 1. Missing extractable code, unavailable compilers or submission routes, and nonstandard interfaces can produce a skip with no binary label. This avoids treating unjudged problems as failures.
+
+\begin{table}[htbp]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+Account & Journal entries & Accepted & Rejected & Skipped \\
+\midrule
+\texttt{SUP3RMAN} & 103 & 39 & 50 & 14 \\
+\texttt{research\_test\_acc} & 328 & 130 & 112 & 86 \\
+\texttt{research\_testing\_acc\_2} & 48 & 20 & 23 & 5 \\
+\midrule
+Main queue total & 479 & 189 & 185 & 105 \\
+\bottomrule
+\end{tabular}
+\caption{Main-queue receipts and skips by recorded Codeforces account. Account assignment for a skip identifies the journal segment.}
+\end{table}
+
+The initial 431 entries included 331 judged programs (169 accepted and 162 rejected) and 100 skips. The first segment was submitted under \texttt{SUP3RMAN}; the next used \texttt{research\_test\_acc}. The journal records a daily-quota stop on 1197E, and the account was later reported disabled. The final segment used \texttt{research\_testing\_acc\_2} after the researcher reported receiving temporary permission from Codeforces. The resumed workflow waited for a final verdict before sending the next submission. The later 48 entries yielded 43 judged programs and five skips. Two judged problems from a previously represented contest were excluded from the later-contest Laya pilot.
+
+For the first 331 verdicts, 330 journals had a source hash matching the Qwen response. For 852C, local prepared source matched the response, but the official page masked the source and the legacy entry lacked a submission hash. All 41 later pilot items matched their recorded source hashes. A separately generated Kotlin arm for compiler-restricted problems used \texttt{research\_test\_acc}, with two acceptances and six rejections. The Kotlin arm is outside the C++ labels and Laya results. The 221 records beyond the 479-entry main checkpoint remain outside this official queue audit.
+
+\section{Laya scoring and supervised fine-tuning}
+We used the published English Laya checkpoint at revision
+\newline\texttt{ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5}.
+Laya's ModernBERT encoder and typed choice head score \emph{Pass} and \emph{Fail} for a problem-only state. Qwen code, official verdict text, and hidden tests are excluded from inference. The native choice head supplies a temperature-scaled score with $T\simeq1.90636$:
+\[
+s(x)=\frac{\exp(z_{\rm Fail}/T)}
+{\exp(z_{\rm Pass}/T)+\exp(z_{\rm Fail}/T)}.
+\]
+The score represents Laya's estimate of failure. Calibration against actual Qwen failures is an empirical question. The input had a 512-token packed limit and room for 443 problem tokens under the frozen choice prompt. In the initial experiment, 275 of 331 problem states were truncated.
+
+In the fine-tuning runs the encoder and action head were frozen. The choice classifier, option scorer, and type embedding were updated from the published checkpoint. The binary labels entered the supervised cross-entropy objective:
+\[
+\mathcal L=-\frac1b\sum_{i=1}^{b}
+   \bigl[y_i\log s(x_i)+(1-y_i)\log(1-s(x_i))\bigr].
+\]
+The fixed recipe used four epochs, batches of up to eight, AdamW with learning rate $3\times10^{-5}$ and weight decay $0.01$, gradient clipping at 1, and seed 42. The 200-problem run contained 99 passes and 101 failures and performed 100 optimizer updates. Training loss fell from 0.7691 to 0.7143. Every run grouped problems by contest across training, calibration, and test roles.
+
+\begin{table}[htbp]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Experiment & Train & Calibration & Test \\
+\midrule
+Initial zero-shot & 0 & 210 & 121 \\
+Original fine-tune & 146 & 64 & 121 \\
+Later-contest pilot & 13 & 14 & 14 \\
+200-problem fine-tune & 200 & 14 & 135 \\
+\bottomrule
+\end{tabular}
+\caption{Problem counts by evaluation role. The final test set combines the 121- and 14-problem holdouts.}
+\end{table}
+
+\section{Decision rule, risk and uncertainty}
+For a cutoff $\lambda$, keep a problem with Qwen when $s(x)\le\lambda$ and route it to premium otherwise. If $m$ of $N$ problems are kept and $k$ of those fail, Qwen coverage is $m/N$ and retained risk is $k/m$. Under the perfect-premium assumption, simulated accuracy is $1-k/N$. For $F$ total Qwen failures, routing recall is $(F-k)/F$ and precision is $(F-k)/(N-m)$. Zero denominators leave the associated quantity undefined.
+
+We selected the largest calibration coverage satisfying an illustrative retained-risk target of 10\%. For one-sided error $\delta$ and $0\le k<m$, the Hoeffding and Clopper--Pearson bounds were
+\[
+U_H=\min\!\left(1,\frac{k}{m}+\sqrt{\frac{\log(1/\delta)}{2m}}\right),
+\qquad
+U_{\rm CP}=\operatorname{Beta}^{-1}(1-\delta;k+1,m-k).
+\]
+For $k=m$ both bounds equal one. Calibration used 21 fixed thresholds from 0 to 1 and Bonferroni adjustment across thresholds and both bounds ($\delta=.05/42$) or across thresholds, bounds, and both models for the paired runs ($\delta=.05/84$). Ties in coverage went to the smaller cutoff. With no qualifying nonempty cutoff, the selected rule defaults to premium for every problem. Fixed 0.50 results below are descriptive comparisons. With zero calibration failures at the paired error rate, the 10\% target would still need at least 71 retained examples under Clopper--Pearson or 372 under Hoeffding. The latest calibration set had 14 total. Both bounds depend on independence, and the exact binomial bound also assumes a common risk. The historical sample and correlated problems within contests limit certification.
+
+Classification uses failure score $s>0.50$ as the positive decision. Accuracy, precision, recall, and $F_1$ summarize the resulting confusion matrix. AUROC measures pairwise ranking with half credit for ties, and average precision sums precision-weighted increments in recall. Calibration uses Brier score $N^{-1}\sum_i(s_i-y_i)^2$ and the weighted absolute gap between average prediction and observed failure fraction in ten equal-width bins. Paired uncertainty comes from 2,000 resamples of whole test contests with replacement, using the same resampled contests for both models.
+
+\section{Results and limitations}
+The initial zero-shot classifier scored 0.485 AUROC and 0.417 average precision on 121 test problems. On the 14-problem later holdout, the 13-problem training run left all fixed-cutoff routing decisions unchanged. The 200-problem training run modestly improved score calibration and kept one extra problem with Qwen at the fixed cutoff. The ranking remained close to chance, and the number of errors in the simulated cascade stayed the same.
+
+\begin{table}[htbp]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Run (test size) & AUROC, base / tuned & AP, base / tuned & Brier, base / tuned \\
+\midrule
+146 training (121) & .485 / .501 & .417 / .426 & .276 / .252 \\
+13 training (14) & .531 / .531 & .552 / .552 & .284 / .281 \\
+200 training (135) & .491 / .506 & .426 / .434 & .277 / .252 \\
+\bottomrule
+\end{tabular}
+\caption{Predictive quality of zero-shot and fine-tuned Laya on matched test cohorts.}
+\end{table}
+
+\begin{table}[htbp]
+\centering\small
+\begin{tabular}{lrrrrr}
+\toprule
+Policy & Qwen kept & Premium & Qwen failures & Qwen risk & Sim. accuracy \\
+\midrule
+Always Qwen & 135 & 0 & 61 & 45.2\% & 54.8\% \\
+Always premium & 0 & 135 & 0 & --- & 100\% \\
+Zero-shot at 0.50 & 94 & 41 & 45 & 47.9\% & 66.7\% \\
+Tuned at 0.50 & 95 & 40 & 45 & 47.4\% & 66.7\% \\
+\bottomrule
+\end{tabular}
+\caption{Routing on the 135-item test set under the perfect-premium assumption.}
+\end{table}
+
+The tuned rule caught 16 of the 61 actual Qwen failures, so recall was $16/61=26.2\%$ and precision was $16/40=40.0\%$. The paired 95\% bootstrap intervals for tuned minus zero-shot were $[0.004,0.029]$ for AUROC and $[-0.045,-0.007]$ for Brier score. Neither model met the calibration risk target at any nonempty cutoff. These comparisons use historically evaluated holdouts, and the later cohort contains only three test contests. The experiment therefore provides exploratory evidence about this checkpoint and prompt format. Premium outcomes and monetary savings were not measured.
+
+\section{Reproduction and evidence}
+The project repository records the
+\href{https://github.com/tusharsaharan/Research/tree/main/docs/research/codeforces-progress}{Codeforces collection and judging workflow}.
+Dataset and checkpoint sources are
+\href{https://huggingface.co/datasets/open-r1/codeforces}{Open R1 Codeforces} and
+\href{https://huggingface.co/convaiinnovations/laya}{Laya}.
+The evaluation uses the published
+\href{https://codeforces.com/apiHelp/methods\#user.status}{Codeforces user status API},
+\href{https://doi.org/10.1080/01621459.1963.10500830}{Hoeffding's inequality},
+and the \href{https://itl.nist.gov/div898/software/dataplot/refman2/auxillar/exacbino.htm}{one-sided exact binomial interval}.
+
+The repository files \path{docs/research/laya-codeforces/README.md} and
+\path{docs/research/PREREG.md} give the calculation and run settings. Entry points under
+\path{backend/scripts/bench/} are \path{eval_laya_codeforces.py},
+\path{finetune_laya_codeforces.py}, and \path{plot_laya_codeforces.py}.
+The local artifact root \path{backend/data/bench/codeforces700_20261116/} contains the frozen prompts and responses, the submission journal, Laya score files, split definitions, and the fine-tuned choice-head weights. The latest analysis is in \path{laya_200_v1/results.json}.
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=.78\linewidth]{training-loss.png}
+\caption{Training cross-entropy across the three fine-tuning runs.}
+\vspace{.6em}
+\includegraphics[width=\linewidth]{score-quality.png}
+\caption{ROC, precision--recall, and reliability on the 135-item holdout.}
+\vspace{.6em}
+\includegraphics[width=\linewidth]{routing-risk.png}
+\caption{Calibration coverage and upper risk bounds, alongside fixed-cutoff routing counts.}
+\end{figure}
+\end{document}
