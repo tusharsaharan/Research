@@ -139,6 +139,7 @@ async def healthz():
         "threshold": LAYA_THRESHOLD if laya_dry_run else gw.calibrator.threshold,
         "router_source": gw.router_source,
         "laya_mode": gw.settings.laya_mode,
+        "laya_variant": gw.settings.laya_variant if gw.settings.laya_mode != "off" else None,
         "group_thresholds": gw.calibrator.group_thresholds if gw.calibrator.is_mondrian and not laya_dry_run else {},
         "cheap_model": s.cheap.model,
         "premium_model": s.premium.model,

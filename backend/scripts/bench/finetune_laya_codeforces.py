@@ -104,11 +104,11 @@ def prepare_fresh():
     print(counts, roles, flush=True)
 
 
-def write_predictions(agent, inputs, path):
+def write_predictions(agent, inputs, path, questions=QUESTIONS):
     with path.open('x', encoding='utf-8') as output:
         for start in range(0, len(inputs), BATCH):
             chunk = inputs[start:start + BATCH]
-            predictions = agent.predict_batch([r['state'] for r in chunk], QUESTIONS, batch_size=BATCH)
+            predictions = agent.predict_batch([r['state'] for r in chunk], questions, batch_size=BATCH)
             for row, raw in zip(chunk, predictions, strict=True):
                 output.write(json.dumps({'id': row['id'], 'raw': raw}) + '\n')
 
@@ -156,7 +156,7 @@ def prepare_200():
     print(counts, 'training labels', Counter(r['label'] for r in train_rows), flush=True)
 
 
-def train():
+def train(run=None, questions=QUESTIONS, *, score_base=False):
     import importlib.metadata
 
     import laya
@@ -164,6 +164,7 @@ def train():
     from safetensors.torch import save_file
     import torch
 
+    run = RUN if run is None else run
     torch.manual_seed(SEED)
     torch.set_num_threads(4)
     assert torch.cuda.is_available() and digest(MODEL / 'model.safetensors') == WEIGHTS_SHA
@@ -176,19 +177,19 @@ def train():
         if trainable:
             active[name] = param
     assert active
-    train_path = RUN / 'train.json'
-    infer_path = RUN / 'inference_inputs.json'
+    train_path = run / 'train.json'
+    infer_path = run / 'inference_inputs.json'
     train_rows = json.loads(train_path.read_text(encoding='utf-8'))
     inference_rows = json.loads(infer_path.read_text(encoding='utf-8'))
     assert all(set(r) == {'id', 'state', 'label'} and r['label'] in (0, 1) for r in train_rows)
     assert all(set(r) == {'id', 'state'} for r in inference_rows)
     assert not ({r['id'] for r in train_rows} & {r['id'] for r in inference_rows})
-    if RUN.name in ('laya_fresh_v1', 'laya_200_v1'):
-        write_predictions(agent, inference_rows, RUN / 'zero_shot_predictions.jsonl')
+    if score_base or run.name in ('laya_fresh_v1', 'laya_200_v1'):
+        write_predictions(agent, inference_rows, run / 'zero_shot_predictions.jsonl', questions)
         torch.manual_seed(SEED)
     model.train()
     model.encoder.eval()
-    qid, question = next(iter(QUESTIONS.items()))
+    qid, question = next(iter(questions.items()))
     internal = {qid: agent._to_internal(question)}
     items = [agent._encode_state(r['state'], [qid], internal) for r in train_rows]
     temp = agent.temperature_by_options['choice:2']
@@ -200,7 +201,7 @@ def train():
               'script_sha256': digest(Path(__file__)), 'train_sha256': digest(train_path),
               'inference_input_sha256': digest(infer_path), 'device': torch.cuda.get_device_name(),
               'packages': {n: importlib.metadata.version(n) for n in ('laya', 'torch', 'transformers')}}
-    dump(RUN / 'training_config.json', config)
+    dump(run / 'training_config.json', {**config, 'questions': questions})
     losses = []
     for epoch in range(EPOCHS):
         order = list(range(len(items)))
@@ -221,14 +222,14 @@ def train():
             optimizer.step()
             total += loss.item() * len(batch_ids)
         losses.append(total / len(items))
-        dump(RUN / 'training_progress.json', {'epoch_losses': losses})
+        dump(run / 'training_progress.json', {'epoch_losses': losses})
         print(f'Epoch {epoch + 1}/{EPOCHS} loss {losses[-1]:.5f}', flush=True)
-    checkpoint = RUN / 'choice_head.safetensors'
+    checkpoint = run / 'choice_head.safetensors'
     temporary = checkpoint.with_suffix('.tmp')
     save_file({k: p.detach().cpu().contiguous() for k, p in active.items()}, temporary)
     temporary.replace(checkpoint)
     model.eval()
-    write_predictions(agent, inference_rows, RUN / 'predictions.jsonl')
+    write_predictions(agent, inference_rows, run / 'predictions.jsonl', questions)
     print(f'Scored {len(inference_rows)} calibration and test items', flush=True)
 
 

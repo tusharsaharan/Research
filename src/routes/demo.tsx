@@ -243,7 +243,9 @@ function DemoPage() {
                 {meta.laya_routing?.mode === "dry_run"
                   ? meta.laya_routing.score === null
                     ? "Laya was unavailable, so the demo used its premium fallback."
-                    : "Laya was evaluated on Codeforces programming problems. Scores above 0.50 select the premium mock model."
+                    : meta.laya_routing.checkpoint === "laya-general-v1"
+                      ? "This Laya checkpoint was tuned on programming, basic math, and routine conversation. Scores above 0.50 select the premium mock model."
+                      : "Laya was evaluated on Codeforces programming problems. Scores above 0.50 select the premium mock model."
                   : "Scores above the threshold go to the large model."}
               </p>
             </>

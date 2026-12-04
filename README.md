@@ -136,6 +136,12 @@ verifies the base checkpoint and head hashes before first use. Set `GATEWAY_LAYA
 and `GATEWAY_LAYA_HEAD_PATH` if your copies of the artifacts live outside the default
 `backend/data/bench/` paths. Those weights are local research artifacts.
 
+Set `GATEWAY_LAYA_VARIANT=general` to use the mixed-domain pilot in either experimental
+mode. It uses the same published base and a separately pinned head trained on judged
+Codeforces, scored GSM8K, and weakly labeled routine writing and Hinglish conversation
+prompts. Override its local artifact path with `GATEWAY_LAYA_GENERAL_HEAD_PATH`.
+Its manifest and results are under `backend/data/bench/codeforces700_20261116/laya_general_v1/`.
+
 ## Reproduction and project entry points
 
 - [Raw evidence snapshot and checksum manifest](https://github.com/tusharsaharan/Research/releases/tag/evidence-2026-11-07)

@@ -42,9 +42,11 @@ class Settings(BaseSettings):
     # Serve the learned router + per-language thresholds from scripts/bench/certify.py when present.
     use_certified_router: bool = True
     laya_mode: Literal["off", "shadow", "dry_run"] = "off"
+    laya_variant: Literal["codeforces", "general"] = "codeforces"
     laya_device: Literal["cpu", "cuda"] = "cpu"
     laya_base_path: Path = Path("data/bench/laya_base_ed6524f")
     laya_head_path: Path = Path("data/bench/codeforces700_20261116/laya_200_v1/choice_head.safetensors")
+    laya_general_head_path: Path = Path("data/bench/codeforces700_20261116/laya_general_v1/choice_head.safetensors")
     distilled_checkpoint: Path = Path("data/checkpoints/distilled.json")
     pricing_date: str = PRICING_DATE
     timeout_s: float = 30.0
@@ -62,7 +64,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "data_dir", "pilot_db", "distilled_checkpoint", "crf_model_path", "tfidf_path",
-        "laya_base_path", "laya_head_path", mode="before",
+        "laya_base_path", "laya_head_path", "laya_general_head_path", mode="before",
     )
     @classmethod
     def _resolve_path(cls, v):

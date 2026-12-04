@@ -15,7 +15,7 @@ from gateway.modules.m2_compressor.compressor import Compressor
 from gateway.modules.m3_conformal.conformal import ConformalCalibrator
 from gateway.modules.m4_router.certified import load_certified, premium_threshold
 from gateway.modules.m4_router.difficulty import DifficultyScorer
-from gateway.modules.m4_router.laya import CHECKPOINT, TARGET_MODEL, THRESHOLD, LayaScorer
+from gateway.modules.m4_router.laya import TARGET_MODEL, THRESHOLD, LayaScorer
 from gateway.modules.m4_router.router import CascadeRouter, RoutingDecision, Scorer
 from gateway.modules.m6_telegram.db import LogDB
 from gateway.modules.m9_reasoning.budget import (
@@ -71,8 +71,12 @@ class Gateway:
         s = self.settings
         if s.laya_mode == "dry_run" and (not s.dry_run or s.cheap.model != TARGET_MODEL):
             raise ValueError(f"Laya dry-run routing requires GATEWAY_DRY_RUN=true and cheap model {TARGET_MODEL}")
+        general_laya = s.laya_variant == "general"
         self.laya = (
-            LayaScorer(s.laya_base_path, s.laya_head_path, s.laya_device)
+            LayaScorer(
+                s.laya_base_path, s.laya_general_head_path if general_laya else s.laya_head_path,
+                s.laya_device, general=general_laya,
+            )
             if s.laya_mode != "off" else None
         )
         self.counter = TokenCounter()
@@ -141,7 +145,7 @@ class Gateway:
             dry_run=s.dry_run,
         )
         if s.laya_mode == "dry_run":
-            self.router_source = "Laya Codeforces choice head (uncertified dry run)"
+            self.router_source = f"Laya {s.laya_variant} choice head (uncertified dry run)"
 
         self.budget_estimator = ReasoningBudgetEstimator(self.counter)
         self.budget_comparator = HinglishEnglishBudgetComparator(self.budget_estimator)
@@ -155,7 +159,9 @@ class Gateway:
             return self.router.classify(compressed), None
         mode = self.settings.laya_mode
         assert mode != "off"
-        preview = LayaRouting(mode=mode, checkpoint=CHECKPOINT, target_model=TARGET_MODEL, threshold=THRESHOLD)
+        preview = LayaRouting(
+            mode=mode, checkpoint=self.laya.checkpoint, target_model=TARGET_MODEL, threshold=THRESHOLD,
+        )
         try:
             preview.score = await asyncio.to_thread(self.laya.score, user_text)
             preview.suggested_tier = "cheap" if preview.score <= THRESHOLD else "premium"
