@@ -16,6 +16,19 @@ ARCHIVE = ROOT / 'IIITA_B_Tech_Thesis_Token_Optimization.zip'
 OUTPUT = ROOT / 'IIIT_B_Tech_Thesis_Results_Integrated.pdf'
 FIGURES = ROOT / 'docs/research/laya-codeforces/figures'
 INSERT_AT = 41
+SECTION_TITLE = 'Router training and evaluation on programming tasks'
+REFERENCES = (
+    ('[27] Open R1. Codeforces dataset. Hugging Face, default configuration.',
+     'https://huggingface.co/datasets/open-r1/codeforces/tree/fbe3f6e903ee854eec2e69e9d96d0306cde59baf'),
+    ('[28] Codeforces. API documentation. Problem and Submission objects and user.status.',
+     'https://codeforces.com/apiHelp'),
+    ('[29] ConvAI Innovations. Laya. Published English checkpoint and model card.',
+     'https://huggingface.co/convaiinnovations/laya'),
+    ('[30] W. Hoeffding. Probability inequalities for sums of bounded random variables. JASA, 1963.',
+     'https://doi.org/10.1080/01621459.1963.10500830'),
+    ('[31] NIST. Exact binomial confidence limits. Dataplot Reference Manual.',
+     'https://itl.nist.gov/div898/software/dataplot/refman2/auxillar/exacbino.htm'),
+)
 
 
 def compile_section(work):
@@ -26,6 +39,7 @@ def compile_section(work):
                            if not line.startswith((r'\setotherlanguages{hindi}', r'\newfontfamily\devanagarifont')))
         (work / 'Thesis.cls').write_text(source + '\n', encoding='utf-8')
     shutil.copy(SOURCE / 'section.tex', work)
+    shutil.copy(SOURCE / 'difficulty_rows.tex', work)
     for name in ('training-loss.png', 'score-quality.png', 'routing-risk.png'):
         shutil.copy(FIGURES / name, work)
     tectonic = os.environ.get('THESIS_TECTONIC')
@@ -141,8 +155,9 @@ def integrate(section_path):
         table_rows = [(number, title, captions['TABLE', number]) for number, title in [
             ('4.3', 'Main-queue receipts and skips by Codeforces account'),
             ('4.4', 'Problem counts by evaluation role'),
-            ('4.5', 'Predictive quality of zero-shot and fine-tuned Laya'),
-            ('4.6', 'Routing under the perfect-premium assumption'),
+            ('4.5', 'Observed Qwen failure by Codeforces difficulty band'),
+            ('4.6', 'Predictive quality of zero-shot and fine-tuned Laya'),
+            ('4.7', 'Routing under the perfect-premium assumption'),
         ]]
         table_rows.extend([
             ('5.1', 'Generation savings and selection overhead', tail_links[0]['page']),
@@ -153,7 +168,7 @@ def integrate(section_path):
 
         contents = thesis[5]
         contents.insert_font(fontname='ThesisRoman', fontbuffer=font_buffer)
-        for x, value in [(87.2, '4.7'), (112.3, 'Codeforces routing with Laya'),
+        for x, value in [(87.2, '4.7'), (112.3, SECTION_TITLE),
                          (527.7, '32')]:
             print_words(contents, value, x, 632, 10.91, font_buffer)
         link(contents, (87, 622.9, 539, 635), INSERT_AT)
@@ -161,19 +176,29 @@ def integrate(section_path):
         abstract = thesis[3]
         abstract.insert_font(fontname='ThesisRoman', fontbuffer=font_buffer)
         summary = (
-            'Codeforces judging provided an additional routing test. Fine-tuning Laya on 200 '
-            'problems improved calibration and saved one premium route at a 0.50 cutoff. '
-            'Simulated accuracy stayed at 90/135.'
+            'A programming benchmark used official Codeforces verdicts to train and evaluate '
+            'a router. Qwen failure rose with task rating. Fine-tuning improved calibration, '
+            'while simulated accuracy stayed at 90/135.'
         )
         assert print_words(abstract, summary, 71, 704, 11.96, font_buffer, leading=28.89) <= 763
+
+        bibliography = thesis[-1]
+        y = 423
+        for reference, url in REFERENCES:
+            bottom = print_words(bibliography, reference, 78, y, 10.91, font_buffer)
+            bibliography.insert_link({'kind': fitz.LINK_URI, 'from': fitz.Rect(77, y - 10, 539, bottom + 2),
+                                      'uri': url})
+            y = bottom + 22
+        assert y < 770, 'Additional bibliography entries reached the footer'
 
         temporary = OUTPUT.with_suffix('.building.pdf')
         thesis.save(temporary, garbage=4, deflate=True)
     with fitz.open(temporary) as result:
         text = '\n'.join(page.get_text() for page in result[INSERT_AT:INSERT_AT + added])
-        for needle in ('Codeforces routing with Laya', 'SUP3RMAN', 'research_test_acc', 'research_testing_acc_2',
-                       'ModernBERT', 'Clopper', '0.506'):
+        for needle in (SECTION_TITLE, 'SUP3RMAN', 'research_test_acc', 'research_testing_acc_2',
+                       'ModernBERT', 'Clopper', '0.506', '89.5%'):
             assert needle in text or needle.lstrip('0') in text, needle
+        assert '[27]' in result[-1].get_text() and '[31]' in result[-1].get_text()
         assert 'Sahil Gupta' not in text
         assert len(result) == original_pages + added and result[INSERT_AT].get_label() == '32'
         assert any(item.get('page') == INSERT_AT for item in result[5].get_links())

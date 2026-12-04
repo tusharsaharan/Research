@@ -381,3 +381,4 @@
 - 2026-12-04 COMPLETE: Laya Codeforces README and three reproducible figures document audited data, training, score metrics, routing and risk math. Verified figure inputs and local links.
 - 2026-12-04 COMPLETE: revised thesis PDF preserves original 51 pages and adds linked six-page Sahil Gupta appendix using the supplied thesis class. Verified rendered pages, account totals and figures.
 - 2026-12-04 COMPLETE: superseding thesis integrates Codeforces and Laya as Section 4.7 with matching Palladio typography, continuous pagination and updated contents and lists.
+- 2026-12-04 COMPLETE: Section 4.7 reframed as router training using Codeforces; added reproducible rating-band audit (372 verdicts), expanded math and five numbered bibliography sources. Verified PDF and links.

@@ -17,22 +17,22 @@
 \setcounter{section}{6}
 \setcounter{figure}{15}
 \setcounter{table}{2}
-\section{Codeforces routing with Laya}
+\section{Router training and evaluation on programming tasks}
 \label{sec:codeforces}
 
-The preceding experiments evaluated routing on paired mathematics prompts. We also investigated whether a router could predict Qwen's failures on programming tasks before generation. We froze a benchmark and ran Qwen on an Ubuntu workstation with an RTX 5000 Ada GPU. We then extracted the generated programs, reconciled official judging receipts, and used the resulting labels to evaluate Laya in zero-shot and supervised settings.
+The preceding experiments evaluated routing on paired mathematics prompts. The programming experiment asks how often a cheap model fails as task difficulty increases, and whether a router can predict that failure from the problem statement before generation. We chose Codeforces because its problems span difficulty levels and the official judge gives an executable outcome for each accepted submission. We used Qwen 3.6 35B as the cheap model and Laya as the router. We ran Qwen on an Ubuntu workstation with an RTX 5000 Ada GPU, extracted the generated programs, and reconciled judging receipts to obtain supervision for Laya.
 
 The workstation workflow was first exercised with Qwen on GSM8K and individual programming problems. The GSM8K collection preserved 8,792 responses, with 7,473 training and 1,319 test responses. This was an output collection rather than an accuracy result. The Codeforces study became the primary executable evaluation. A separate assistant-generated comparison produced 535 attempted answers (417 native train, 118 native test) before the collection stopped, with 15 C++-unsupported items and 150 pending. The exact assistant model version was unavailable and the attempts did not establish a verified premium comparator. The routing analysis here uses the frozen Qwen outputs and official judge labels, with premium accuracy treated as an oracle assumption.
 
 \subsection{Problem collection and Qwen generation}
-We froze the Hugging Face \texttt{open-r1/codeforces} default dataset at revision
+We froze the Open R1 \texttt{open-r1/codeforces} dataset on Hugging Face [27], using its \texttt{default} configuration at revision
 \newline\texttt{fbe3f6e903ee854eec2e69e9d96d0306cde59baf}.
 We selected 500 native training and 200 native test records in source order after deduplicating IDs and normalized statements. Previously exposed 852A and 852B were excluded. Native dataset splits are distinct from the contest-grouped splits used for Laya.
 
-The frozen \texttt{qwen3.6:35b} model received one independent prompt per problem. The allowed fields were the title, statement, input and output formats, interaction information, notes, public examples, and time and memory limits. Prompts requested a complete C++17 solution with a concise explanation and complexity. Editorials, hidden tests, checkers, and reference solutions were withheld. The decoding settings were temperature 0, seed 42, thinking disabled, a 32,768-token context, and an 8,192-token output cap. Raw responses and prompt hashes were saved before judging.
+The frozen \texttt{qwen3.6:35b} model received one independent prompt per problem. The allowed fields were the title, statement, input and output formats, interaction information, notes, public examples, and time and memory limits. Prompts requested a complete C++17 solution with a concise explanation and complexity. Editorials, hidden tests, checkers, difficulty ratings, and reference solutions were withheld. The decoding settings were temperature 0, seed 42, thinking disabled, a 32,768-token context, and an 8,192-token output cap. Raw responses and prompt hashes were saved before judging.
 
 \subsection{Official judging and account provenance}
-We mapped contest ID and problem index to official submission routes, extracted a C++ program from the frozen response, and recorded the compiler, submitted source hash, account handle, and official receipt. Final verdicts were reconciled by submission ID against the Codeforces API. Acceptance gives the binary label 0. Official compilation, runtime, time-limit, and other failure verdicts give label 1. Missing extractable code, unavailable compilers or submission routes, and nonstandard interfaces can produce a skip with no binary label. This avoids treating unjudged problems as failures.
+We mapped contest ID and problem index to official submission routes, extracted a C++ program from the frozen response, and recorded the compiler, submitted source hash, account handle, and official receipt. Final verdicts were reconciled by submission ID against the Codeforces API [28]. Acceptance gives the binary label 0. Official compilation, runtime, time-limit, and other failure verdicts give label 1. Missing extractable code, unavailable compilers or submission routes, and nonstandard interfaces can produce a skip with no binary label. This avoids treating unjudged problems as failures.
 
 \begin{table}[htbp]
 \centering\small
@@ -55,14 +55,14 @@ The initial 431 entries included 331 judged programs (169 accepted and 162 rejec
 For the first 331 verdicts, 330 journals had a source hash matching the Qwen response. For 852C, local prepared source matched the response, but the official page masked the source and the legacy entry lacked a submission hash. All 41 later pilot items matched their recorded source hashes. A separately generated Kotlin arm for compiler-restricted problems used the second account, with two acceptances and six rejections. The Kotlin arm is outside the C++ labels and Laya results. The 221 records beyond the 479-entry main checkpoint remain outside this official queue audit.
 
 \subsection{Laya scoring and supervised fine-tuning}
-We used the published English Laya checkpoint at revision
+We used the published English Laya checkpoint [29] at revision
 \newline\texttt{ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5}.
 Laya's ModernBERT encoder and typed choice head score \emph{Pass} and \emph{Fail} for a problem-only state. Qwen code, official verdict text, and hidden tests are excluded from inference. The native choice head supplies a temperature-scaled score with $T\simeq1.90636$:
 \[
 s(x)=\frac{\exp(z_{\rm Fail}/T)}
 {\exp(z_{\rm Pass}/T)+\exp(z_{\rm Fail}/T)}.
 \]
-The score represents Laya's estimate of failure. Calibration against actual Qwen failures is an empirical question. The input had a 512-token packed limit and room for 443 problem tokens under the frozen choice prompt. In the initial experiment, 275 of 331 problem states were truncated.
+For problem text $X$ and Qwen outcome $Y$, the target is $p^*(x)=\Pr(Y=1\mid X=x)$ under the frozen cheap-model protocol. Each problem contributes one observed outcome rather than repeated Bernoulli trials on that problem. The softmax output $s(x)$ is the learned score. Its calibration against actual Qwen failures is measured empirically. The input had a 512-token packed limit and room for 443 problem tokens under the frozen choice prompt. In the initial experiment, 275 of 331 problem states were truncated.
 
 In the fine-tuning runs the encoder and action head were frozen. The choice classifier, option scorer, and type embedding were updated from the published checkpoint. The binary labels entered the supervised cross-entropy objective:
 \[
@@ -87,19 +87,44 @@ Later-contest pilot & 13 & 14 & 14 \\
 \end{table}
 
 \subsection{Decision rule, risk and uncertainty}
-For a cutoff $\lambda$, keep a problem with Qwen when $s(x)\le\lambda$ and route it to premium otherwise. If $m$ of $N$ problems are kept and $k$ of those fail, Qwen coverage is $m/N$ and retained risk is $k/m$. Under the perfect-premium assumption, simulated accuracy is $1-k/N$. For $F$ total Qwen failures, routing recall is $(F-k)/F$ and precision is $(F-k)/(N-m)$. Zero denominators leave the associated quantity undefined.
+For a cutoff $\lambda$, keep a problem with Qwen when $s(x)\le\lambda$ and route it to premium otherwise. Write $a_i(\lambda)=\mathbf 1\{s(x_i)\le\lambda\}$. The number retained is $m=\sum_i a_i$ and the retained failure count is $k=\sum_i a_i y_i$. Qwen coverage estimates $\Pr(s(X)\le\lambda)$ by $m/N$, and $k/m$ estimates the conditional failure probability $\Pr(Y=1\mid s(X)\le\lambda)$. Under the perfect-premium assumption, the only remaining failures are the $k$ retained ones, so simulated accuracy is $1-k/N$. With $F=\sum_i y_i$, routing recall is $(F-k)/F$ and precision is $(F-k)/(N-m)$. Zero denominators leave the associated quantity undefined.
 
-We selected the largest calibration coverage satisfying an illustrative retained-risk target of 10\%. For one-sided error $\delta$ and $0\le k<m$, the Hoeffding and Clopper--Pearson bounds were
+We selected the largest calibration coverage satisfying an illustrative retained-risk target $\alpha=0.10$. For one-sided error $\delta$ and $0\le k<m$, the Hoeffding bound [30] and the Clopper--Pearson bound [31] were
 \[
 U_H=\min\!\left(1,\frac{k}{m}+\sqrt{\frac{\log(1/\delta)}{2m}}\right),
 \qquad
 U_{\rm CP}=\operatorname{Beta}^{-1}(1-\delta;k+1,m-k).
 \]
-For $k=m$ both bounds equal one. Calibration used 21 fixed thresholds from 0 to 1 and Bonferroni adjustment across thresholds and both bounds ($\delta=.05/42$) or across thresholds, bounds, and both models for the paired runs ($\delta=.05/84$). Ties in coverage went to the smaller cutoff. With no qualifying nonempty cutoff, the selected rule defaults to premium for every problem. Fixed 0.50 results below are descriptive comparisons. With zero calibration failures at the paired error rate, the 10\% target would still need at least 71 retained examples under Clopper--Pearson or 372 under Hoeffding. The latest calibration set had 14 total. Both bounds depend on independence, and the exact binomial bound also assumes a common risk. The historical sample and correlated problems within contests limit certification.
+The Hoeffding term follows by solving $\exp(-2m\epsilon^2)=\delta$ for the allowable deviation $\epsilon$. For the exact binomial bound, $U_{\rm CP}$ solves $\Pr_{B\sim\mathrm{Bin}(m,U_{\rm CP})}(B\le k)=\delta$. For $k=m$ both bounds equal one. Both rely on independent observations, and the exact binomial bound assumes common risk. Correlated problems within contests and selective judging limit certification.
 
-Classification uses failure score $s>0.50$ as the positive decision. Accuracy, precision, recall, and $F_1$ summarize the resulting confusion matrix. AUROC measures pairwise ranking with half credit for ties, and average precision sums precision-weighted increments in recall. Calibration uses Brier score $N^{-1}\sum_i(s_i-y_i)^2$ and the weighted absolute gap between average prediction and observed failure fraction in ten equal-width bins. Paired uncertainty comes from 2,000 resamples of whole test contests with replacement, using the same resampled contests for both models.
+Calibration used 21 fixed thresholds from 0 to 1. The union bound limits the probability of any bound failing within a family to the sum of the individual error probabilities. We set $\delta=.05/42$ over thresholds and the two methods in the initial run, and $\delta=.05/84$ when comparing two models. We chose the largest $m$ with $U\le\alpha$, breaking ties toward the smaller cutoff. With no qualifying nonempty cutoff, the selected rule defaults to premium for every problem.
+
+When $k=0$, $U_{\rm CP}=1-\delta^{1/m}$. Solving $U\le\alpha$ gives minimum sample sizes
+\[
+m_{\rm CP}=\left\lceil\frac{\log\delta}{\log(1-\alpha)}\right\rceil,\qquad
+m_H=\left\lceil\frac{\log(1/\delta)}{2\alpha^2}\right\rceil.
+\]
+These are 71 and 372 respectively at $\delta=.05/84$ and $\alpha=.10$. The latest calibration set had 14 problems total. The fixed 0.50 threshold is a separate descriptive comparison.
+
+Classification uses failure score $s>0.50$ as the positive decision. Let TP, FP, FN, and TN denote true positives, false positives, false negatives, and true negatives for the failure label. Accuracy is $(\mathrm{TP}+\mathrm{TN})/N$, precision is $\mathrm{TP}/(\mathrm{TP}+\mathrm{FP})$, recall is $\mathrm{TP}/(\mathrm{TP}+\mathrm{FN})$, and $F_1=2\mathrm{TP}/(2\mathrm{TP}+\mathrm{FP}+\mathrm{FN})$. AUROC measures pairwise ranking with half credit for ties. Average precision uses $\sum_j(R_j-R_{j-1})P_j$ across distinct prediction thresholds in order of increasing recall. Calibration uses Brier score $N^{-1}\sum_i(s_i-y_i)^2$ and expected calibration error $\sum_b(n_b/N)|\bar s_b-\bar y_b|$ in ten equal-width bins. Paired uncertainty comes from 2,000 resamples of whole test contests with replacement, using the same resampled contests for both models. The 95\% intervals are the 2.5th and 97.5th percentiles of the resulting metric differences.
 
 \subsection{Results and limitations}
+We separately aggregated Qwen's errors by archived Codeforces problem rating [27, 28]. For band $B$, the observed failure fraction is $\widehat r_B=\sum_{i:r_i\in B} y_i/n_B$, where $n_B$ counts judged problems assigned to the band. The audit combines 331 original and 41 later-contest judgments; two lack a rating. Codeforces rating is a contest difficulty proxy. It does not measure the time or space complexity of the optimal solution. Ratings were used for this post hoc audit only and did not enter training, inference, or threshold selection.
+
+\begin{table}[htbp]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Archived rating & Judged & Qwen failures & Failure fraction \\
+\midrule
+\input{difficulty_rows.tex}\\
+\bottomrule
+\end{tabular}
+\caption{Observed Qwen failure by Codeforces difficulty band. Counts are descriptive.}
+\end{table}
+
+Qwen failed on 17 of 109 judged problems rated up to 1200 (15.6\%) and on 111 of 124 above 2000 (89.5\%). Failure increased across the four rated bands. Failures in every band and the selective coverage of official judging prevent interpreting any rating as a universal cutoff for this model or for cheap models generally.
+
 The initial zero-shot classifier scored 0.485 AUROC and 0.417 average precision on 121 test problems. On the 14-problem later holdout, the 13-problem training run left all fixed-cutoff routing decisions unchanged. The 200-problem training run modestly improved score calibration and kept one extra problem with Qwen at the fixed cutoff. The ranking remained close to chance, and the number of errors in the simulated cascade stayed the same.
 
 \begin{table}[htbp]
@@ -131,7 +156,7 @@ Tuned at 0.50 & 95 & 40 & 45 & 47.4\% & 66.7\% \\
 \caption{Routing on the 135-item test set under the perfect-premium assumption.}
 \end{table}
 
-The tuned rule caught 16 of the 61 actual Qwen failures, so recall was $16/61=26.2\%$ and precision was $16/40=40.0\%$. The paired 95\% bootstrap intervals for tuned minus zero-shot were $[0.004,0.029]$ for AUROC and $[-0.045,-0.007]$ for Brier score. Neither model met the calibration risk target at any nonempty cutoff. These comparisons use historically evaluated holdouts, and the later cohort contains only three test contests. The experiment therefore provides exploratory evidence about this checkpoint and prompt format. Premium outcomes and monetary savings were not measured.
+At the 0.50 cutoff the tuned rule kept 95 of 135 problems (70.4\%). It failed on 45 of those 95, giving $45/95=47.4\%$ retained risk and $1-45/135=66.7\%$ simulated accuracy. It caught $61-45=16$ Qwen failures, so recall was $16/61=26.2\%$ and precision was $16/40=40.0\%$. At the descriptive pointwise $\delta=.05$, the Hoeffding and exact binomial upper bounds for 45 failures in 95 kept problems were 59.9\% and 56.3\%, respectively. The paired 95\% bootstrap intervals for tuned minus zero-shot were $[0.004,0.029]$ for AUROC and $[-0.045,-0.007]$ for Brier score. Neither model met the calibration risk target at any nonempty cutoff. The holdouts had been evaluated before, and the later cohort contains only three test contests. The experiment therefore provides exploratory evidence about this checkpoint and prompt format. Premium outcomes and monetary savings were not measured.
 
 \subsection{Reproduction and evidence}
 The project repository records the
