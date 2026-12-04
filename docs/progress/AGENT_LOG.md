@@ -378,3 +378,4 @@
 - 2026-12-03 COMPLETE: trained Laya choice head on 200 problems (99 pass, 101 fail), plus 14 calibration and 135 holdout items from disjoint contests.
 - VERIFIED: AUROC .491 to .506; Brier .277 to .252; simulated accuracy 90/135 for both, with 41 vs 40 premium routes at 0.50. No qualifying risk cutoff.
 - Evidence: backend/data/bench/codeforces700_20261116/laya_200_v1 (checkpoint, predictions, split and results SHA-256 a60de061aece2a57d0335c588e504f2d131ee12a4d0e7b6d71b86fa0ec0e8f6b). No submissions made.
+- 2026-12-04 COMPLETE: Laya Codeforces README and three reproducible figures document audited data, training, score metrics, routing and risk math. Verified figure inputs and local links.
