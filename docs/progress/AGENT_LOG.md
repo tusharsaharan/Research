@@ -384,3 +384,4 @@
 - 2026-12-04 COMPLETE: Section 4.7 reframed as router training using Codeforces; added reproducible rating-band audit (372 verdicts), expanded math and five numbered bibliography sources. Verified PDF and links.
 - 2026-12-04 COMPLETE: rebuilt all 15 Token Optimization slides in the supplied G6 presentation style. Verified PowerPoint rendering, exact content, notes, tables and editable chart workbooks.
 - 2026-12-04 COMPLETE: integrated the 200-problem Laya choice head as gateway shadow and mock-routing modes, with benchmark-bound hashes and no serving certification. Verified 22 backend tests, TS typecheck, and three GPU replays.
+- 2026-12-04 COMPLETE: added two frozen Codeforces presets and clarified Laya mock/fallback labels. Chrome verified 465A cheap (.454) and 1325F premium (.580); all four general presets scored above .50.
